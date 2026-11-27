@@ -33,7 +33,7 @@
 <Current currently={forecast.currently} daily={forecast.daily} />
 <Minutely minutely={forecast.minutely} />
 <Hourly hourly={forecast.hourly} timezone={forecast.timezone} />
-<LazyMap location={geocode.geometry.location} {precipitationSoon} />
+<LazyMap location={geocode.geometry.location} {precipitationSoon} timezone={forecast.timezone} />
 <Daily
 	daily={forecast.daily}
 	hourlyFromMidnight={forecast.hourlyFromMidnight}
