@@ -204,70 +204,154 @@
 </script>
 
 <div class="relative max-h-[800px] min-h-[350px] w-full bg-neutral-200 after:block after:pt-[35%]">
-	<div
-		class="group absolute top-0 left-0 h-full w-full select-none"
-		tabindex="-1"
-		onpointerdown={(e) => e.currentTarget.focus()}
-	>
-		<!-- MapLibre owns this inner element (it sets position:relative on it); keeping our
-		     absolute-fill positioning on the parent avoids the class conflict.
-		     The map starts pointer-events:none so wheel/touch pass through to the page;
-		     focusing the parent (click/tap) flips it interactive via group-focus-within. -->
-		<div
-			{@attach theMap(location.lat, location.lng, precipitationSoon)}
-			class="pointer-events-none h-full w-full group-focus-within:pointer-events-auto"
-		></div>
-	</div>
-	{#if selectedFrame}
-		<div
-			class:w-fit={frames.length === 1}
-			class="absolute inset-x-2 top-2 z-10 mx-auto flex max-w-sm items-center gap-3 rounded-md bg-white/95 px-3 py-1.5 text-sm text-neutral-800 shadow-sm"
-		>
-			{#if frames.length > 1}
-				<button
-					type="button"
-					class="min-h-9 w-16 shrink-0 cursor-pointer rounded border border-neutral-300 font-bold hover:bg-neutral-100"
-					aria-label={playing ? 'Pause radar' : 'Play radar'}
-					onclick={() => (playing = !playing)}
-				>
-					{playing ? 'Pause' : 'Play'}
-				</button>
-				<input
-					class="h-9 min-w-0 flex-1 cursor-pointer accent-neutral-700"
-					type="range"
-					min="0"
-					max={frames.length - 1}
-					value={frameIndex}
-					aria-label="Radar timeline"
-					aria-valuetext={`${selectedTime}, ${selectedKind}`}
-					onpointerdown={() => (playing = false)}
-					oninput={(event) => {
-						playing = false;
-						frameIndex = event.currentTarget.valueAsNumber;
-					}}
-				/>
-			{/if}
-			<div class="ml-auto grid min-w-18 shrink-0 text-right leading-tight">
-				<time
-					class="font-bold tabular-nums"
-					datetime={new Date(selectedFrame.time * 1000).toISOString()}
-				>
-					{selectedTime}
-				</time>
-				<span
-					class={selectedFrame.kind === 'forecast'
-						? 'text-xs text-blue-800'
-						: 'text-xs text-neutral-600'}
-				>
-					{#if selectedStatus === 'ready'}
-						{selectedKind}
-					{:else if selectedStatus === 'unavailable'}
-						Unavailable
-					{:else}
-						Loading…
+	<div class="absolute inset-0 flex flex-col">
+		{#if selectedFrame}
+			<div
+				role="group"
+				aria-label="Radar playback"
+				class="shrink-0 border-y border-neutral-200 bg-neutral-100 text-neutral-800"
+			>
+				<div class="mx-auto flex min-h-14 max-w-[800px] items-center justify-center gap-3 px-3">
+					{#if frames.length > 1}
+						<button
+							type="button"
+							class="flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full px-2 text-sm font-semibold hover:bg-neutral-200 focus-visible:outline-2 focus-visible:outline-sky-700"
+							aria-label={playing ? 'Pause radar' : 'Play radar'}
+							onclick={() => (playing = !playing)}
+						>
+							<span aria-hidden="true" class="flex size-4 items-center justify-center">
+								{#if playing}
+									<span class="h-3 w-2.5 border-x-[3px] border-current"></span>
+								{:else}
+									<span
+										class="size-0 border-y-[5px] border-l-8 border-y-transparent border-l-current"
+									></span>
+								{/if}
+							</span>
+							<span class="w-10 text-left">{playing ? 'Pause' : 'Play'}</span>
+						</button>
+						<div class="relative min-w-0 flex-1">
+							<input
+								class="radar-timeline block h-11 w-full cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-sky-700"
+								class:text-sky-700={selectedFrame.kind === 'forecast'}
+								type="range"
+								min="0"
+								max={frames.length - 1}
+								value={frameIndex}
+								aria-label="Radar timeline"
+								aria-valuetext={`${selectedTime}, ${selectedKind}`}
+								onpointerdown={() => (playing = false)}
+								oninput={(event) => {
+									playing = false;
+									frameIndex = event.currentTarget.valueAsNumber;
+								}}
+							/>
+							<div
+								aria-hidden="true"
+								class="pointer-events-none absolute inset-x-2 top-1/2 mt-2 flex justify-between"
+							>
+								{#each frames as frame}
+									<span
+										class="h-1.5 border-l"
+										class:border-neutral-400={frame.kind === 'observed'}
+										class:border-sky-600={frame.kind === 'forecast'}
+									></span>
+								{/each}
+							</div>
+						</div>
 					{/if}
-				</span>
+					<div
+						class="grid min-w-20 shrink-0 leading-tight"
+						class:text-center={frames.length === 1}
+						class:text-right={frames.length > 1}
+					>
+						<time
+							class="text-base font-semibold whitespace-nowrap tabular-nums"
+							datetime={new Date(selectedFrame.time * 1000).toISOString()}
+						>
+							{selectedTime}
+						</time>
+						<span
+							class="text-xs"
+							class:text-sky-700={selectedFrame.kind === 'forecast'}
+							class:text-neutral-600={selectedFrame.kind === 'observed'}
+						>
+							{#if selectedStatus === 'ready'}
+								{selectedKind}
+							{:else if selectedStatus === 'unavailable'}
+								Unavailable
+							{:else}
+								Loading…
+							{/if}
+						</span>
+					</div>
+				</div>
 			</div>
+		{/if}
+		<div
+			class="group min-h-0 flex-1 select-none"
+			tabindex="-1"
+			onpointerdown={(e) => e.currentTarget.focus()}
+		>
+			<!-- The map takes the space below the controls. MapLibre owns the inner element's
+			     positioning. The focusable wrapper enables wheel and touch interaction on click. -->
+			<div
+				{@attach theMap(location.lat, location.lng, precipitationSoon)}
+				class="pointer-events-none h-full w-full group-focus-within:pointer-events-auto"
+			></div>
 		</div>
-	{/if}
+	</div>
 </div>
+
+<style>
+	.radar-timeline {
+		--track-color: var(--color-neutral-500);
+		--thumb-border: var(--color-neutral-100);
+		appearance: none;
+		background: transparent;
+	}
+
+	.radar-timeline::-webkit-slider-runnable-track {
+		height: 0.25rem;
+		border-radius: 999px;
+		background: var(--track-color);
+	}
+
+	.radar-timeline::-moz-range-track {
+		height: 0.25rem;
+		border-radius: 999px;
+		background: var(--track-color);
+	}
+
+	.radar-timeline::-webkit-slider-thumb {
+		appearance: none;
+		width: 1rem;
+		height: 1rem;
+		margin-top: -0.375rem;
+		border: 2px solid var(--thumb-border);
+		border-radius: 50%;
+		background: currentColor;
+	}
+
+	.radar-timeline::-moz-range-thumb {
+		box-sizing: border-box;
+		width: 1rem;
+		height: 1rem;
+		border: 2px solid var(--thumb-border);
+		border-radius: 50%;
+		background: currentColor;
+	}
+
+	@media (forced-colors: active) {
+		.radar-timeline {
+			--track-color: GrayText;
+			--thumb-border: Canvas;
+			color: CanvasText;
+			forced-color-adjust: none;
+		}
+
+		.radar-timeline:focus-visible {
+			outline-color: Highlight;
+		}
+	}
+</style>
