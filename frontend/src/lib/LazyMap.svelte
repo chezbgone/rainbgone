@@ -8,9 +8,10 @@
 			lng: number;
 		};
 		precipitationSoon: boolean;
+		timezone: string;
 	}
 
-	let { location, precipitationSoon }: Props = $props();
+	let { location, precipitationSoon, timezone }: Props = $props();
 	let MapComponent: typeof Map | null = $state(null);
 
 	onMount(async () => {
@@ -19,7 +20,7 @@
 </script>
 
 {#if MapComponent}
-	<MapComponent {location} {precipitationSoon} />
+	<MapComponent {location} {precipitationSoon} {timezone} />
 {:else}
 	<div
 		class="relative max-h-[800px] min-h-[350px] w-full bg-neutral-200 after:block after:pt-[35%]"
