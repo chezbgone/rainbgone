@@ -1,6 +1,3 @@
-CLAUDE.local.md
-.claude/worktrees
-
 node_modules
 
 frontend/dist
