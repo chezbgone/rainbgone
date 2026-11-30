@@ -8,7 +8,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 		return resolve(event);
 	}
 
-	if (!['/api/forecast', '/api/geocode'].includes(event.url.pathname)) {
+	if (!['/api/forecast', '/api/geocode', '/api/temperature-map'].includes(event.url.pathname)) {
 		return new Response('Not found', { status: 404 });
 	}
 	if (!['GET', 'HEAD'].includes(event.request.method)) {

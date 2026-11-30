@@ -18,7 +18,7 @@ const { MapMock } = vi.hoisted(() => {
 		load?: () => Promise<void>;
 		private sourceDataListener?: (event: SourceData) => void;
 		private sourceErrorListeners = new Map<string, () => void>();
-		addLayer = vi.fn<(layer: LayerSpecification) => void>();
+		addLayer = vi.fn<(layer: LayerSpecification, beforeId?: string) => void>();
 		addSource = vi.fn<(id: string, source: RasterSourceSpecification) => void>();
 		setPaintProperty = vi.fn();
 		removeLayer = vi.fn();
@@ -69,11 +69,12 @@ vi.mock('$env/dynamic/public', () => ({
 	env: { PUBLIC_LIBREWXR_BASE_URL: 'https://radar.example.com' }
 }));
 
-const props = { location: { lat: 47, lng: -122 }, precipitationSoon: false, timezone: 'UTC' };
+const props = { location: { lat: 47, lng: -122 }, precipitationSoon: true, timezone: 'UTC' };
 const first = { time: 1795611600, path: '/radar/first' };
 const latest = { time: first.time + 600, path: '/radar/latest' };
 const forecast = { time: first.time + 1200, path: '/radar/forecast' };
 const host = 'https://tiles.example.com';
+const temperatureTileUrl = 'https://geo.meteo.gc.ca/geomet?BBOX={bbox-epsg-3857}';
 
 function weatherMaps(radar: object) {
 	return Response.json({ host, radar });
@@ -185,7 +186,47 @@ it.each(['a tile error', 'a tile load timeout'])(
 	}
 );
 
-it('loads a single observation for a new location and ignores a stale metadata request', async () => {
+it('loads the temperature overlay below the basemap outlines in dry weather', async () => {
+	const fetchMock = vi.fn().mockResolvedValue(Response.json({ tileUrl: temperatureTileUrl }));
+	vi.stubGlobal('fetch', fetchMock);
+	const view = render(RadarMap, { ...props, precipitationSoon: false });
+	const map = MapMock.instances[0];
+	await map.load?.();
+
+	expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+		'/api/temperature-map',
+		expect.objectContaining({ signal: expect.any(AbortSignal) })
+	);
+	expect(map.options.style).toMatchObject({ name: 'temp_base' });
+	expect(map.addSource).toHaveBeenCalledExactlyOnceWith('geomet-temperature', {
+		type: 'raster',
+		tiles: [temperatureTileUrl],
+		tileSize: 256,
+		maxzoom: 7,
+		attribution: expect.stringContaining('Environment and Climate Change Canada')
+	});
+	expect(map.addLayer).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			id: 'geomet-temperature',
+			type: 'raster',
+			source: 'geomet-temperature'
+		}),
+		'Ocean'
+	);
+	expect(view.queryByRole('group', { name: 'Radar playback' })).toBeNull();
+});
+
+it('leaves the temperature basemap usable if the backend is unavailable', async () => {
+	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 502 })));
+	render(RadarMap, { ...props, precipitationSoon: false });
+	const map = MapMock.instances[0];
+	await map.load?.();
+
+	expect(map.addSource).not.toHaveBeenCalled();
+	expect(map.remove).not.toHaveBeenCalled();
+});
+
+it('loads radar for a new rainy location and ignores a stale temperature request', async () => {
 	let resolveOldRequest!: (response: Response) => void;
 	const oldRequest = new Promise<Response>((resolve) => (resolveOldRequest = resolve));
 	const fetchMock = vi
@@ -193,11 +234,11 @@ it('loads a single observation for a new location and ignores a stale metadata r
 		.mockReturnValueOnce(oldRequest)
 		.mockResolvedValueOnce(weatherMaps({ past: [latest] }));
 	vi.stubGlobal('fetch', fetchMock);
-	const view = render(RadarMap, props);
+	const view = render(RadarMap, { ...props, precipitationSoon: false });
 	const oldMap = MapMock.instances[0];
 	const oldLoad = oldMap.load?.();
 	expect(fetchMock).toHaveBeenCalledWith(
-		'https://radar.example.com/public/weather-maps.json',
+		'/api/temperature-map',
 		expect.objectContaining({ signal: expect.any(AbortSignal) })
 	);
 	expect(oldMap.options.style).toMatchObject({ name: 'temp_base' });
@@ -207,8 +248,12 @@ it('loads a single observation for a new location and ignores a stale metadata r
 	expect(oldMap.remove).toHaveBeenCalledOnce();
 	expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
 	await newMap.load?.();
+	expect(fetchMock).toHaveBeenLastCalledWith(
+		'https://radar.example.com/public/weather-maps.json',
+		expect.objectContaining({ signal: expect.any(AbortSignal) })
+	);
 	await newMap.emitSourceData();
-	resolveOldRequest(weatherMaps({ past: [first, latest], nowcast: [forecast] }));
+	resolveOldRequest(Response.json({ tileUrl: temperatureTileUrl }));
 	await oldLoad;
 
 	expect(oldMap.addSource).not.toHaveBeenCalled();

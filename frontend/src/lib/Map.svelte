@@ -24,6 +24,8 @@
 	const RADAR_LAYER_ID = 'librewxr-radar';
 	const RADAR_OPACITY = 0.7;
 	const RADAR_MAX_TILE_ZOOM = 12;
+	const TEMPERATURE_LAYER_ID = 'geomet-temperature';
+	const TEMPERATURE_MAX_TILE_ZOOM = 7;
 	const FRAME_DURATION_MS = 700;
 	const FRAME_LOAD_TIMEOUT_MS = 10_000;
 
@@ -83,6 +85,19 @@
 		}
 	}
 
+	async function loadTemperatureTileUrl(signal: AbortSignal): Promise<string | null> {
+		try {
+			const response = await fetch('/api/temperature-map', { signal });
+			if (!response.ok) return null;
+			const data: { tileUrl?: unknown } | null = await response.json();
+			return typeof data?.tileUrl === 'string' && data.tileUrl.includes('{bbox-epsg-3857}')
+				? data.tileUrl
+				: null;
+		} catch {
+			return null;
+		}
+	}
+
 	function theMap(lat: number, lng: number, precipitationSoon: boolean) {
 		return (element: HTMLDivElement) => {
 			const style = (precipitationSoon
@@ -99,9 +114,30 @@
 			const request = new AbortController();
 			let visibleLayer: { id: string; frame: RadarFrame } | undefined;
 
-			// TODO: gate this on `precipitationSoon` again once the temperature map is
-			// implemented — for now the radar always loads since there's no other map to show.
 			map.once('load', async () => {
+				if (!precipitationSoon) {
+					const tileUrl = await loadTemperatureTileUrl(request.signal);
+					if (request.signal.aborted || !tileUrl) return;
+					map.addSource(TEMPERATURE_LAYER_ID, {
+						type: 'raster',
+						tiles: [tileUrl],
+						tileSize: 256,
+						maxzoom: TEMPERATURE_MAX_TILE_ZOOM,
+						attribution:
+							'Temperature data: <a href="https://eccc-msc.github.io/open-data/licence/readme_en/">Environment and Climate Change Canada</a>'
+					});
+					map.addLayer(
+						{
+							id: TEMPERATURE_LAYER_ID,
+							type: 'raster',
+							source: TEMPERATURE_LAYER_ID,
+							paint: { 'raster-opacity': 0.7 }
+						},
+						'Ocean'
+					);
+					return;
+				}
+
 				const availableFrames = await loadRadarFrames(request.signal);
 				if (request.signal.aborted || !availableFrames.length) return;
 				frameIndex = Math.max(

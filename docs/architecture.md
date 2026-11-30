@@ -24,6 +24,7 @@ Current backend routes are registered in `server/server.go`:
 | --- | --- | --- |
 | `/geocode` | `GeocodeHandler` | Convert an address into one geocoded result. |
 | `/forecast` | `ForecastHandler` | Fetch forecast data and attach a reverse-geocoded formatted address. |
+| `/temperature-map` | `temperatureMapHandler` | Return the GeoMet temperature tile URL template as JSON (`tileUrl`). |
 
 The backend uses the standard library `net/http` package. There is no separate router framework.
 
@@ -97,7 +98,9 @@ Current map behavior:
 2. MapLibre GL JS initializes a map from one of two Mapbox-GL style-spec documents: `frontend/src/lib/temp_base_style.json` or `frontend/src/lib/precip_base_style.json`.
 3. Each style draws the basemap from **OpenFreeMap** vector tiles (`tiles.openfreemap.org/planet`, no API key) — water, roads, borders, and (precip only) city labels. There is no raster background layer.
 4. `Forecast.svelte` derives `precipitationSoon` from the next 12 hours of forecast data; `Map.svelte` loads the precipitation style when it is true, otherwise the temperature style.
-5. When `precipitationSoon` is true, `Map.svelte` adds a **LibreWXR** radar overlay on the map `load` event: it fetches the latest frame from `{PUBLIC_LIBREWXR_BASE_URL}/public/weather-maps.json` (default `https://api.librewxr.net`, Dark Sky color scheme) and adds it as a raster source + layer via `addSource`/`addLayer` — at runtime, never in the style JSON, and with no backend tile proxy. The tile host comes from the metadata response, so `PUBLIC_LIBREWXR_BASE_URL` redirects both metadata and tiles to a self-hosted instance. The fetch returns `null` on failure (map degrades to just the basemap); no key, CC-BY (source carries an attribution string).
+5. When `precipitationSoon` is true, `Map.svelte` fetches observed and forecast radar frames from `{PUBLIC_LIBREWXR_BASE_URL}/public/weather-maps.json` (default `https://api.librewxr.net`). It starts on the latest observation and adds selected frames as raster layers in the Dark Sky color scheme. The metadata gives the browser the tile host, including when a self-hosted instance is configured.
+6. Otherwise, `Map.svelte` fetches `/api/temperature-map` for a **GeoMet** WMS URL template. MapLibre fills in the Web Mercator bounds and requests the 256 px PNG tiles directly from GeoMet. GeoMet defaults to the model frame closest to the current time. The runtime raster layer sits below the basemap outlines and reuses source zoom 7 tiles at higher zoom levels, given the model's 15 km grid.
+7. If overlay metadata is unavailable, the map still displays the basemap.
 
 The map is **non-interactive until clicked**: the container starts `pointer-events: none` (wheel/touch pass through to the page), and a focusable parent (`group`, `tabindex="-1"`, with an `onpointerdown` focus shim for iOS) flips it to `auto` via `group-focus-within` while focused. Clicking out reverts it.
 
@@ -111,6 +114,7 @@ The map is **non-interactive until clicked**: the container starts `pointer-even
 | Nominatim | `server/geocode.go` | Search and reverse geocoding. Sets `User-Agent: rainbgone/1.0`. |
 | OpenFreeMap | map style JSON files | Vector basemap tiles + glyphs (roads, borders, water, city labels). No API key required. |
 | LibreWXR | `frontend/src/lib/Map.svelte` | Radar overlay (RainViewer-compatible). Public `api.librewxr.net`, no API key, CC-BY (attribution required). Only loaded when `precipitationSoon` is true. |
+| MSC GeoMet | `server/temperature_map.go`, `frontend/src/lib/Map.svelte` | Global 2 m air temperature from ECCC's GDPS model. Browser requests tiles directly from `geo.meteo.gc.ca`, with no API key. The layer links to the [ECCC attribution licence](https://eccc-msc.github.io/open-data/licence/readme_en/). |
 
 ## Caching
 
@@ -145,7 +149,7 @@ Weather provider URLs contain an API key. Network failures are converted to safe
 
 The frontend uses `/api/...` for backend calls.
 
-`frontend/src/hooks.server.ts` handles the proxy in both Vite development and the production SvelteKit server. Only `/api/forecast` and `/api/geocode` are allowed, using GET or HEAD. Unknown API paths return 404 and unsupported methods return 405. The handler assigns the path and query to the configured backend URL without permitting a path to replace its origin, forwards only the Accept header, and does not follow redirects. Connection failures return a generic 502.
+`frontend/src/hooks.server.ts` handles the proxy in both Vite development and the production SvelteKit server. The allowlist is `/api/forecast`, `/api/geocode`, and `/api/temperature-map`, using GET or HEAD. Unknown API paths return 404 and unsupported methods return 405. The handler assigns the path and query to the configured backend URL without permitting a path to replace its origin, forwards only the Accept header, and does not follow redirects. Connection failures return a generic 502.
 
 The handler strips the `/api` prefix before forwarding to the Go backend. For example:
 

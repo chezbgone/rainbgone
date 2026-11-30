@@ -11,6 +11,7 @@ func NewMux() *http.ServeMux {
 
 	mux.HandleFunc("/geocode", GeocodeHandler)
 	mux.HandleFunc("/forecast", ForecastHandler)
+	mux.HandleFunc("GET /temperature-map", temperatureMapHandler)
 
 	return mux
 }

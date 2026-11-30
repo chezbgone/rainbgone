@@ -31,7 +31,7 @@ describe('API proxy', () => {
 		expect(fetch).not.toHaveBeenCalled();
 	});
 
-	it.each(['forecast?lat=47&lng=-122', 'geocode?address=Seattle'])(
+	it.each(['forecast?lat=47&lng=-122', 'geocode?address=Seattle', 'temperature-map'])(
 		'forwards %s to the configured backend without private headers',
 		async (path) => {
 			const fetch = vi.fn(async () => new Response('fixture'));
