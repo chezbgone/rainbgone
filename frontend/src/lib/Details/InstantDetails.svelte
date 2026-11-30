@@ -1,4 +1,5 @@
 <script lang="ts">
+	import WindDirection from '$lib/common/WindDirection.svelte';
 	import { number, percent } from '$lib/common/format';
 	import { uvLevel } from '$lib/common/weather';
 	import type { Forecast } from '$lib/Forecast/types';
@@ -73,23 +74,9 @@
 		</span>
 	</div>
 
-	<!-- Wind, with a direction arrow rotated by bearing -->
 	<div class="basis-1/2 sm:basis-1/4">
 		<span class="font-medium">Wind:</span>
 		<span class="font-light">{number(values.windSpeed, 1)} mph</span>
-		<svg
-			class="ml-0.5 inline-block size-4 align-text-bottom"
-			viewBox="0 0 24 24"
-			style="transform: rotate({values.windBearing + 180}deg)"
-			fill="none"
-			stroke="currentColor"
-			stroke-width="1.25"
-			stroke-linecap="round"
-			stroke-linejoin="round"
-		>
-			<title>{Math.round(values.windBearing)}°</title>
-			<line x1="12" y1="20" x2="12" y2="4" />
-			<polyline points="6 10 12 4 18 10" />
-		</svg>
+		<WindDirection bearing={values.windBearing} />
 	</div>
 </div>

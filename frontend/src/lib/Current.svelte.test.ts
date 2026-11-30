@@ -16,3 +16,22 @@ it('updates the current icon when navigating to a different forecast', async () 
 	});
 	expect(container.querySelector('img')?.getAttribute('src')).toBe('/weather-icons/rain.png');
 });
+
+it('points the wind arrow downwind and hides it when the bearing is unavailable', async () => {
+	const time = Date.parse('2026-11-10T00:00:00Z') / 1000;
+	const { getByRole, queryByRole, rerender } = render(Current, {
+		currently: currently(time, { windBearing: 90 }),
+		daily: { summary: 'Fixture', icon: 'clear-day', data: [day(time)] }
+	});
+	expect(getByRole('img', { name: 'Wind from 90°' }).getAttribute('style')).toContain(
+		'rotate(270deg)'
+	);
+
+	await rerender({ currently: currently(time, { windBearing: 180 }) });
+	expect(getByRole('img', { name: 'Wind from 180°' }).getAttribute('style')).toContain(
+		'rotate(360deg)'
+	);
+
+	await rerender({ currently: currently(time, { windBearing: NaN }) });
+	expect(queryByRole('img', { name: /Wind from/ })).toBeNull();
+});

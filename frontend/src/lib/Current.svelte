@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Measurement from '$lib/common/Measurement.svelte';
+	import WindDirection from '$lib/common/WindDirection.svelte';
 	import type { Forecast } from './Forecast/types';
 
 	interface Props {
@@ -16,6 +17,7 @@
 <div class="flex justify-center gap-4 bg-neutral-100 py-2 text-sm">
 	<Measurement label="Wind">
 		{currently.windSpeed.toFixed(1)} mph
+		<WindDirection bearing={currently.windBearing} />
 	</Measurement>
 	<Measurement label="Humidity">
 		{currently.humidity * 100}%
