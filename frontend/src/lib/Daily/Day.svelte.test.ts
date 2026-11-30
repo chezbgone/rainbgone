@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, within } from '@testing-library/svelte';
+import { fireEvent, render, within } from '@testing-library/svelte';
 import { expect, it } from 'vitest';
 import Day from './Day.svelte';
 import { day, hour } from '../../test/fixtures';
@@ -31,4 +31,25 @@ it('updates icons and temperature-bar geometry when an existing day receives new
 	const bar = within(summary).getByTestId('temperature-bar');
 	expect(bar.style.marginLeft).toBe('20%');
 	expect(bar.style.width).toBe('40%');
+});
+
+it('shows the precipitation accumulation in the expanded row and hides it on dry days', async () => {
+	const time = Date.parse('2026-11-10T00:00:00Z') / 1000;
+	const { container, getByText, queryByText, rerender } = render(Day, {
+		daily: day(time, { precipType: 'snow', precipAccumulation: 4.5, precipIntensity: 0.12 }),
+		hourly: [hour(time), hour(time + 3600)],
+		minTemp: 0,
+		maxTemp: 100,
+		today: false,
+		lat: 0,
+		lng: 0,
+		timezone: 'UTC'
+	});
+
+	await fireEvent.click(container.querySelector('summary')!);
+	expect(getByText('Precipitation')).toBeTruthy();
+	expect(getByText('4.50 in')).toBeTruthy();
+
+	await rerender({ daily: day(time) });
+	expect(queryByText('Precipitation')).toBeNull();
 });

@@ -1,6 +1,6 @@
 <script lang="ts">
+	import PrecipitationTotal from '$lib/common/PrecipitationTotal.svelte';
 	import { formatHourMinute } from '$lib/common/time';
-	import { number } from '$lib/common/format';
 	import type { DailyDatum } from '$lib/Forecast/types';
 
 	interface Props {
@@ -9,9 +9,6 @@
 	}
 
 	let { day, timezone }: Props = $props();
-
-	const precipType = $derived(day.precipType);
-	const hasPrecip = $derived(precipType !== 'none');
 </script>
 
 <div class="flex flex-wrap items-end justify-center gap-x-12 gap-y-4 text-base">
@@ -40,11 +37,5 @@
 		</span>
 	</div>
 
-	<!-- Precipitation accumulation -->
-	{#if hasPrecip}
-		<div class="flex items-baseline gap-1">
-			<span class="font-medium capitalize">{precipType}</span>
-			<span>{number(day.precipAccumulation, 2)} in</span>
-		</div>
-	{/if}
+	<PrecipitationTotal amount={day.precipAccumulation} />
 </div>

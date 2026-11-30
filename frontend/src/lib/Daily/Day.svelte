@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PrecipitationTotal from '$lib/common/PrecipitationTotal.svelte';
 	import Stripes from '$lib/common/Stripes.svelte';
 	import { formatDateKey, formatHourMinute, formatUnixTime } from '$lib/common/time';
 	import type { Forecast } from '../Forecast/types';
@@ -97,11 +98,7 @@
 					<span>{formatHourMinute(daily.sunsetTime, timezone)}</span>
 				</span>
 			</div>
-			<div>
-				<span class="mr-1">Rain</span>
-				<span class="font-light">{daily.precipIntensity.toFixed(2)}</span>
-				<span class="font-light">in</span>
-			</div>
+			<PrecipitationTotal amount={daily.precipAccumulation} />
 		</div>
 		<Stripes hours={hourly} {timezone} />
 		<a
