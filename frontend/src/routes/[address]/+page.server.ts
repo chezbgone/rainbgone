@@ -10,7 +10,7 @@ export const load = (async ({ fetch, params }) => {
 			})
 	);
 	if (!geocode.ok) {
-		return { forecast: null, geocode: null };
+		return { forecast: null };
 	}
 	const geocodeJson = await geocode.json();
 	const lat = geocodeJson.geometry.location.lat;

@@ -5,4 +5,4 @@
 	let { data }: PageProps = $props();
 </script>
 
-<Forecast geocode={data.geocode} forecast={data.forecast} />
+<Forecast location={data.location} forecast={data.forecast} />

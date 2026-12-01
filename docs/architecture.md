@@ -53,7 +53,7 @@ Both frontend proxy variables default to `http://localhost:8080`.
 The main forecast page is `frontend/src/routes/[lat=number],[lng=number]/+page.server.ts`.
 
 1. The page receives `lat` and `lng` route params.
-2. The SvelteKit server load fetches `/api/forecast?lat=...&lng=...`.
+2. The SvelteKit server load uses `frontend/src/lib/Forecast/load-forecast.server.ts` to fetch `/api/forecast?lat=...&lng=...` and pass the address to the layout as `formattedAddress`.
 3. `frontend/src/hooks.server.ts` proxies `/api/forecast` to the Go backend `/forecast`.
 4. `ForecastHandler` parses `lat` and `lng`.
 5. `ForecastHandler` starts the Pirate Weather forecast and Nominatim reverse geocode concurrently. The best-effort Time Machine backfill runs after the forecast provides the location's timezone.
@@ -86,7 +86,7 @@ Daily details live under `frontend/src/routes/details/[lat=number],[lng=number]/
 
 The server load (`frontend/src/routes/details/[lat=number],[lng=number]/[date]/+page.server.ts`) fetches the same `/api/forecast` response as the main forecast page, finds the requested daily forecast by local date, and selects that day's hourly entries from `hourlyFromMidnight` by filtering on local calendar date (`formatDateKey(h.time, timezone) === date`) rather than slicing by fixed index math — the Time Machine backfill is best-effort (see Forecast Flow), so a degraded/failing backfill can leave the series short or starting later than midnight, and date-filtering lets each day render whatever hours it actually has instead of every day sliding off its boundary in lockstep. The boundary is then closed with the real next hour when the series has one, or a synthesized `last.time + 3600` entry otherwise (giving `Stripes` the closing tick it needs to draw the day's last hour). The load also returns previous/next detail links when adjacent days exist.
 
-This load returns the address as a bare `formattedAddress` and does **not** populate `geocode`. The root `+layout.svelte` therefore reads `page.data.geocode?.formatted_address` with optional chaining — pages that omit `geocode` (details, error pages) would otherwise crash the layout.
+The overview and detail routes use the same forecast loader and expose `formattedAddress` to the root layout. The overview passes the route coordinates directly to the forecast component. The layout uses an empty search field when page data has no address.
 
 ## Map Flow
 

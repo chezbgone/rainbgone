@@ -9,8 +9,5 @@
 </script>
 
 <Header />
-<SearchBar
-	defaultAddress={page.data.geocode?.formatted_address ?? page.data.formattedAddress ?? ''}
-	back={page.data.links?.back}
-/>
+<SearchBar defaultAddress={page.data.formattedAddress ?? ''} back={page.data.links?.back} />
 {@render children()}

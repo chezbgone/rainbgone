@@ -1,45 +1,13 @@
 import type { PageServerLoad } from './$types';
-import { error } from '@sveltejs/kit';
+import { loadForecast } from '$lib/Forecast/load-forecast.server';
 
 export const load = (async ({ fetch, params }) => {
-	const lat = params.lat;
-	const lng = params.lng;
-	let forecast = await fetch(
-		'/api/forecast?' +
-			new URLSearchParams({
-				lat: lat,
-				lng: lng
-			})
-	);
-
-	if (!forecast.ok) {
-		error(forecast.status, 'Error fetching weather data');
-	}
-
-	const forecastJson = await forecast.json();
-	const latNumber = Number(lat);
-	const lngNumber = Number(lng);
+	const { lat, lng } = params;
+	const { forecast, formattedAddress } = await loadForecast(fetch, lat, lng);
 
 	return {
-		forecast: forecastJson,
-		geocode: {
-			formatted_address: forecastJson.formatted_address,
-			geometry: {
-				location: {
-					lat: latNumber,
-					lng: lngNumber
-				},
-				viewport: {
-					northeast: {
-						lat: latNumber,
-						lng: lngNumber
-					},
-					southwest: {
-						lat: latNumber,
-						lng: lngNumber
-					}
-				}
-			}
-		}
+		forecast,
+		formattedAddress,
+		location: { lat: Number(lat), lng: Number(lng) }
 	};
 }) satisfies PageServerLoad;

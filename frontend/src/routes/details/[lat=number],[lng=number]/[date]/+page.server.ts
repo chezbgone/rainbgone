@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { formatDateKey } from '$lib/common/time';
 import { hoursForDate } from '$lib/common/hourly';
-import type { Forecast } from '$lib/Forecast/types';
+import { loadForecast } from '$lib/Forecast/load-forecast.server';
 
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -13,13 +13,7 @@ export const load = (async ({ fetch, params }) => {
 		error(404, 'Forecast day not found');
 	}
 
-	const forecastResponse = await fetch('/api/forecast?' + new URLSearchParams({ lat, lng }));
-
-	if (!forecastResponse.ok) {
-		error(forecastResponse.status, 'Error fetching weather data');
-	}
-
-	const forecast = (await forecastResponse.json()) as Forecast & { formatted_address?: string };
+	const { forecast, formattedAddress } = await loadForecast(fetch, lat, lng);
 	const days = forecast.daily.data;
 	const dayIndex = days.findIndex((day) => formatDateKey(day.time, forecast.timezone) === date);
 
@@ -43,7 +37,7 @@ export const load = (async ({ fetch, params }) => {
 		lng: Number(lng),
 		date,
 		timezone: forecast.timezone,
-		formattedAddress: forecast.formatted_address,
+		formattedAddress,
 		day,
 		hourly,
 		links: {
