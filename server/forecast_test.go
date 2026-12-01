@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +22,8 @@ const testForecast = `{
 	"hourly":{"summary":"Rain","data":[{"time":1794351600,"temperature":50,"precipIntensity":0.1,"precipType":"rain","cloudCover":1}]},
 	"daily":{"summary":"Rain","data":[{"time":1794297600,"icon":"rain","summary":"Rain","temperatureMin":40,"temperatureMax":55,"temperatureLow":40,"temperatureHigh":55,"temperatureMinTime":1794297600,"temperatureMaxTime":1794351600,"sunriseTime":1794322800,"sunsetTime":1794358800,"precipIntensity":0.1}]}
 }`
+
+const testLocation = `{"lat":"47","lon":"-122","display_name":"Test location"}`
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
@@ -41,21 +44,42 @@ func (b closingBody) Close() error {
 	return err
 }
 
+type forecastProviders struct {
+	forecast       func() (*http.Response, error)
+	timeMachine    func() (*http.Response, error)
+	reverseGeocode func() (*http.Response, error)
+}
+
 // Tests never run in parallel: they replace package-level clients and caches. Every
 // provider request is intercepted by a transport, including unexpected requests.
-func setupForecastTest(t *testing.T, transport roundTripFunc, geocodeTransport ...roundTripFunc) <-chan struct{} {
+func setupForecastTest(t *testing.T, providers forecastProviders) func() *httptest.ResponseRecorder {
 	t.Helper()
 	oldConfig, oldForecastClient, oldGeocodeClient := appConfig, forecastHTTPClient, geocodeHTTPClient
 	oldForecastCache, oldTimeMachineCache, oldGeocodeCache := forecastCache, timeMachineCache, reverseGeocodeCache
 	appConfig = config{pirateWeatherKey: "dummy-test-key"}
 	forecastCache, timeMachineCache, reverseGeocodeCache = newCache(), newCache(), newCache()
-	forecastHTTPClient = &http.Client{Transport: transport}
+	forecastHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Host {
+		case "api.pirateweather.net":
+			if providers.forecast != nil {
+				return providers.forecast()
+			}
+			return testResponse(http.StatusOK, testForecast), nil
+		case "timemachine.pirateweather.net":
+			if providers.timeMachine != nil {
+				return providers.timeMachine()
+			}
+			return testResponse(http.StatusServiceUnavailable, ""), nil
+		default:
+			return nil, fmt.Errorf("unexpected weather provider host %q", r.URL.Host)
+		}
+	})}
 	geocodeDone := make(chan struct{})
-	geocodeHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		resp := testResponse(http.StatusOK, `{"lat":"47","lon":"-122","display_name":"Test location"}`)
-		if len(geocodeTransport) > 0 {
+	geocodeHTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		resp := testResponse(http.StatusOK, testLocation)
+		if providers.reverseGeocode != nil {
 			var err error
-			resp, err = geocodeTransport[0](r)
+			resp, err = providers.reverseGeocode()
 			if err != nil {
 				close(geocodeDone)
 				return nil, err
@@ -65,24 +89,28 @@ func setupForecastTest(t *testing.T, transport roundTripFunc, geocodeTransport .
 		return resp, nil
 	})}
 	t.Cleanup(func() {
-		// A failed forecast may return before the parallel geocode completes.
-		select {
-		case <-geocodeDone:
-		case <-time.After(2 * time.Second):
-			t.Error("reverse geocode did not complete")
-		}
 		appConfig, forecastHTTPClient, geocodeHTTPClient = oldConfig, oldForecastClient, oldGeocodeClient
 		forecastCache, timeMachineCache, reverseGeocodeCache = oldForecastCache, oldTimeMachineCache, oldGeocodeCache
 	})
-	return geocodeDone
+	return func() *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		ForecastHandler(w, httptest.NewRequest(http.MethodGet, "/forecast?lat=47&lng=-122", nil))
+		// A failed forecast can return before geocoding finishes. Wait before retrying or restoring the clients.
+		select {
+		case <-geocodeDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("reverse geocode did not complete")
+		}
+		return w
+	}
 }
 
 func TestForecastNetworkErrorDoesNotExposeAPIKey(t *testing.T) {
-	setupForecastTest(t, func(r *http.Request) (*http.Response, error) {
-		return nil, errors.New("synthetic connection failure")
+	request := setupForecastTest(t, forecastProviders{
+		forecast: func() (*http.Response, error) { return nil, errors.New("synthetic connection failure") },
 	})
-	w := httptest.NewRecorder()
-	ForecastHandler(w, httptest.NewRequest(http.MethodGet, "/forecast?lat=47&lng=-122", nil))
+	w := request()
 	if w.Code < 500 {
 		t.Fatalf("expected upstream failure, got %d", w.Code)
 	}
@@ -92,18 +120,14 @@ func TestForecastNetworkErrorDoesNotExposeAPIKey(t *testing.T) {
 }
 
 func TestTimeMachineNetworkErrorDoesNotLogAPIKey(t *testing.T) {
-	setupForecastTest(t, func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host == "api.pirateweather.net" {
-			return testResponse(http.StatusOK, testForecast), nil
-		}
-		return nil, errors.New("synthetic connection failure")
+	request := setupForecastTest(t, forecastProviders{
+		timeMachine: func() (*http.Response, error) { return nil, errors.New("synthetic connection failure") },
 	})
 	var logs bytes.Buffer
 	oldOutput := log.Writer()
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(oldOutput) })
-	w := httptest.NewRecorder()
-	ForecastHandler(w, httptest.NewRequest(http.MethodGet, "/forecast?lat=47&lng=-122", nil))
+	w := request()
 	if w.Code != http.StatusOK {
 		t.Fatalf("best-effort backfill should not block forecast: %d", w.Code)
 	}
@@ -112,73 +136,53 @@ func TestTimeMachineNetworkErrorDoesNotLogAPIKey(t *testing.T) {
 	}
 }
 
-func TestForecastRejectsUpstreamErrorsWithoutCaching(t *testing.T) {
-	for _, status := range []int{http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusServiceUnavailable} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
-			calls := 0
-			geocodeDone := setupForecastTest(t, func(r *http.Request) (*http.Response, error) {
-				if r.URL.Host != "api.pirateweather.net" {
-					return testResponse(http.StatusServiceUnavailable, ""), nil
-				}
-				calls++
-				if calls == 1 {
-					return testResponse(status, `{"message":"Forbidden"}`), nil
-				}
-				return testResponse(http.StatusOK, testForecast), nil
-			})
-			for i, wantStatus := range []int{http.StatusBadGateway, http.StatusOK} {
-				w := httptest.NewRecorder()
-				ForecastHandler(w, httptest.NewRequest(http.MethodGet, "/forecast?lat=47&lng=-122", nil))
-				<-geocodeDone
-				if w.Code != wantStatus {
-					t.Errorf("request %d: expected %d, got %d", i, wantStatus, w.Code)
-				}
-			}
-			if calls != 2 {
-				t.Errorf("expected retry after failed upstream response, got %d calls", calls)
-			}
-		})
+func TestForecastRetriesAfterInvalidProviderResponse(t *testing.T) {
+	type responseCase struct {
+		name   string
+		status int
+		body   string
 	}
-}
-
-func TestForecastRejectsMalformedSuccessWithoutCaching(t *testing.T) {
-	var valid map[string]interface{}
+	cases := []responseCase{
+		{"unauthorized", http.StatusUnauthorized, `{"message":"Forbidden"}`},
+		{"rate limited", http.StatusTooManyRequests, `{"message":"Forbidden"}`},
+		{"unavailable", http.StatusServiceUnavailable, `{"message":"Forbidden"}`},
+		{"invalid JSON", http.StatusOK, "not JSON"},
+		{"null", http.StatusOK, "null"},
+		{"array", http.StatusOK, "[]"},
+		{"error object", http.StatusOK, `{"message":"Forbidden"}`},
+	}
+	var valid map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(testForecast), &valid); err != nil {
 		t.Fatal(err)
 	}
-	bodies := []string{"not JSON", "null", "[]", `{"message":"Forbidden"}`}
 	for _, field := range []string{"currently", "minutely", "hourly", "daily", "timezone"} {
-		copy := make(map[string]interface{})
-		for key, value := range valid {
-			copy[key] = value
+		incomplete := maps.Clone(valid)
+		delete(incomplete, field)
+		body, err := json.Marshal(incomplete)
+		if err != nil {
+			t.Fatal(err)
 		}
-		delete(copy, field)
-		body, _ := json.Marshal(copy)
-		bodies = append(bodies, string(body))
+		cases = append(cases, responseCase{"missing " + field, http.StatusOK, string(body)})
 	}
-	for i, body := range bodies {
-		t.Run(fmt.Sprintf("body-%d", i), func(t *testing.T) {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			geocodeDone := setupForecastTest(t, func(r *http.Request) (*http.Response, error) {
-				if r.URL.Host != "api.pirateweather.net" {
-					return testResponse(http.StatusServiceUnavailable, ""), nil
-				}
-				calls++
-				if calls == 1 {
-					return testResponse(http.StatusOK, body), nil
-				}
-				return testResponse(http.StatusOK, testForecast), nil
+			request := setupForecastTest(t, forecastProviders{
+				forecast: func() (*http.Response, error) {
+					calls++
+					if calls == 1 {
+						return testResponse(tc.status, tc.body), nil
+					}
+					return testResponse(http.StatusOK, testForecast), nil
+				},
 			})
-			for _, wantStatus := range []int{http.StatusBadGateway, http.StatusOK} {
-				w := httptest.NewRecorder()
-				ForecastHandler(w, httptest.NewRequest(http.MethodGet, "/forecast?lat=47&lng=-122", nil))
-				<-geocodeDone
-				if w.Code != wantStatus {
-					t.Errorf("expected %d, got %d", wantStatus, w.Code)
+			for i, wantStatus := range []int{http.StatusBadGateway, http.StatusOK} {
+				if got := request().Code; got != wantStatus {
+					t.Errorf("request %d: status = %d, want %d", i+1, got, wantStatus)
 				}
 			}
 			if calls != 2 {
-				t.Fatal("invalid response was cached")
+				t.Errorf("expected a retry after the invalid response, got %d provider calls", calls)
 			}
 		})
 	}
@@ -186,18 +190,15 @@ func TestForecastRejectsMalformedSuccessWithoutCaching(t *testing.T) {
 
 func TestValidForecastIsCached(t *testing.T) {
 	calls := 0
-	setupForecastTest(t, func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host != "api.pirateweather.net" {
-			return testResponse(http.StatusServiceUnavailable, ""), nil
-		}
-		calls++
-		return testResponse(http.StatusOK, testForecast), nil
+	request := setupForecastTest(t, forecastProviders{
+		forecast: func() (*http.Response, error) {
+			calls++
+			return testResponse(http.StatusOK, testForecast), nil
+		},
 	})
 	for range 2 {
-		w := httptest.NewRecorder()
-		ForecastHandler(w, httptest.NewRequest(http.MethodGet, "/forecast?lat=47&lng=-122", nil))
-		if w.Code != http.StatusOK {
-			t.Fatalf("expected successful forecast, got %d", w.Code)
+		if status := request().Code; status != http.StatusOK {
+			t.Fatalf("expected successful forecast, got %d", status)
 		}
 	}
 	if calls != 1 {
@@ -205,28 +206,31 @@ func TestValidForecastIsCached(t *testing.T) {
 	}
 }
 
-func TestForecastSurvivesReverseGeocodeFailures(t *testing.T) {
-	for _, name := range []string{"no result", "provider error", "network failure", "empty address"} {
-		t.Run(name, func(t *testing.T) {
-			setupForecastTest(t, func(r *http.Request) (*http.Response, error) {
-				if r.URL.Host == "api.pirateweather.net" {
-					return testResponse(http.StatusOK, testForecast), nil
-				}
-				return testResponse(http.StatusServiceUnavailable, ""), nil
-			}, func(r *http.Request) (*http.Response, error) {
-				switch name {
-				case "network failure":
-					return nil, errors.New("synthetic geocoding outage")
-				case "provider error":
-					return testResponse(http.StatusServiceUnavailable, "Unavailable"), nil
-				case "empty address":
-					return testResponse(http.StatusOK, `{"lat":"47","lon":"-122","display_name":""}`), nil
-				default:
-					return testResponse(http.StatusOK, `{"error":"Unable to geocode"}`), nil
-				}
+func TestForecastAddress(t *testing.T) {
+	const coordinates = "47.000000, -122.000000"
+	for _, tc := range []struct {
+		name        string
+		status      int
+		body        string
+		err         error
+		wantAddress string
+	}{
+		{"success", http.StatusOK, testLocation, nil, "Test location"},
+		{"no result", http.StatusOK, `{"error":"Unable to geocode"}`, nil, coordinates},
+		{"provider error", http.StatusServiceUnavailable, "Unavailable", nil, coordinates},
+		{"network failure", 0, "", errors.New("synthetic geocoding outage"), coordinates},
+		{"empty address", http.StatusOK, `{"lat":"47","lon":"-122","display_name":""}`, nil, coordinates},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := setupForecastTest(t, forecastProviders{
+				reverseGeocode: func() (*http.Response, error) {
+					if tc.err != nil {
+						return nil, tc.err
+					}
+					return testResponse(tc.status, tc.body), nil
+				},
 			})
-			w := httptest.NewRecorder()
-			ForecastHandler(w, httptest.NewRequest(http.MethodGet, "/forecast?lat=47&lng=-122", nil))
+			w := request()
 			if w.Code != http.StatusOK {
 				t.Fatalf("reverse geocode blocked weather: %d", w.Code)
 			}
@@ -234,27 +238,9 @@ func TestForecastSurvivesReverseGeocodeFailures(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &forecast); err != nil {
 				t.Fatal(err)
 			}
-			if forecast["formatted_address"] != "47.000000, -122.000000" || forecast["currently"] == nil {
-				t.Fatal("expected intact forecast with coordinate fallback")
+			if forecast["formatted_address"] != tc.wantAddress || forecast["currently"] == nil {
+				t.Fatalf("expected intact forecast for %q, got %s", tc.wantAddress, w.Body.String())
 			}
 		})
-	}
-}
-
-func TestForecastUsesReverseGeocodedAddress(t *testing.T) {
-	setupForecastTest(t, func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host == "api.pirateweather.net" {
-			return testResponse(http.StatusOK, testForecast), nil
-		}
-		return testResponse(http.StatusServiceUnavailable, ""), nil
-	})
-	w := httptest.NewRecorder()
-	ForecastHandler(w, httptest.NewRequest(http.MethodGet, "/forecast?lat=47&lng=-122", nil))
-	var forecast map[string]interface{}
-	if err := json.Unmarshal(w.Body.Bytes(), &forecast); err != nil {
-		t.Fatal(err)
-	}
-	if forecast["formatted_address"] != "Test location" {
-		t.Fatal("successful reverse geocoding was not used")
 	}
 }
