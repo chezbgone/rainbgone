@@ -44,7 +44,7 @@ The frontend proxy target is configured separately:
 | --- | --- | --- |
 | `API_PROXY_TARGET` | `frontend/src/hooks.server.ts` | Runtime SvelteKit server proxy target. |
 | `VITE_API_PROXY_TARGET` | `frontend/src/hooks.server.ts` | Fallback proxy target when `API_PROXY_TARGET` is unset. |
-| `PUBLIC_LIBREWXR_BASE_URL` | `frontend/src/lib/Map.svelte` | LibreWXR radar base URL. Public (`$env/dynamic/public`), read in the browser. Defaults to `https://api.librewxr.net`; override to use a self-hosted instance. |
+| `PUBLIC_LIBREWXR_BASE_URL` | `frontend/src/lib/Map/Map.svelte` | LibreWXR radar base URL. Public (`$env/dynamic/public`), read in the browser. Defaults to `https://api.librewxr.net`. Override to use a self-hosted instance. |
 
 Both frontend proxy variables default to `http://localhost:8080`.
 
@@ -90,17 +90,17 @@ The overview and detail routes use the same forecast loader and expose `formatte
 
 ## Map Flow
 
-The map component is `frontend/src/lib/Map.svelte`.
+The map feature lives in `frontend/src/lib/Map/`. `Map.svelte` owns the active layer and selected and displayed frames. `MapControls.svelte` renders the layer dropdown and timeline. `map-frames.ts` loads provider metadata and `raster-overlay.ts` stages raster sources, handles their readiness and cleanup, and applies basemap changes.
 
 Current map behavior:
 
 1. `LazyMap.svelte` client-only-imports `Map.svelte` on mount (MapLibre is WebGL/`window`-dependent, and this keeps the large `maplibre-gl` bundle out of the entry chunk).
-2. MapLibre GL JS initializes a map from one of two Mapbox-GL style-spec documents: `frontend/src/lib/temp_base_style.json` or `frontend/src/lib/precip_base_style.json`.
+2. MapLibre GL JS initializes a map from one of two Mapbox-GL style-spec documents in the map directory, `temp_base_style.json` and `precip_base_style.json`.
 3. Each style draws the basemap from **OpenFreeMap** vector tiles (`tiles.openfreemap.org/planet`, no API key) — water, roads, borders, and (precip only) city labels. There is no raster background layer.
-4. `Forecast.svelte` derives `precipitationSoon` from the next 12 hours of forecast data; `Map.svelte` loads the precipitation style when it is true, otherwise the temperature style.
-5. When `precipitationSoon` is true, `Map.svelte` fetches observed and forecast radar frames from `{PUBLIC_LIBREWXR_BASE_URL}/public/weather-maps.json` (default `https://api.librewxr.net`). It starts on the latest observation and adds selected frames as raster layers in the Dark Sky color scheme. The metadata gives the browser the tile host, including when a self-hosted instance is configured.
-6. Otherwise, `Map.svelte` fetches `/api/temperature-map` for a **GeoMet** WMS URL template. MapLibre fills in the Web Mercator bounds and requests the 256 px PNG tiles directly from GeoMet. GeoMet defaults to the model frame closest to the current time. The runtime raster layer sits below the basemap outlines and reuses source zoom 7 tiles at higher zoom levels, given the model's 15 km grid.
-7. If overlay metadata is unavailable, the map still displays the basemap.
+4. `Forecast.svelte` derives `precipitationSoon` from the next 12 hours of forecast data. It defaults the map to Radar when true and Temperature otherwise. The layer dropdown overrides that choice while the map component is mounted. Switching cancels any pending overlay request and stages the selected overlay in the same MapLibre instance. Once its tiles are ready, a style diff applies the selected basemap and keeps the staged tiles and camera. If a switch fails, the dropdown and timeline return to the layer still on the map.
+5. In Radar mode, `map-frames.ts` fetches observed and forecast radar frames from `{PUBLIC_LIBREWXR_BASE_URL}/public/weather-maps.json` (default `https://api.librewxr.net`). The map starts on the latest observation and renders selected frames in the Dark Sky color scheme. The metadata gives the browser the tile host, including when a self-hosted instance is configured.
+6. In Temperature mode, `map-frames.ts` fetches `/api/temperature-map` for a **GeoMet** WMS URL template and gets the layer's forecast times from GeoMet's WMS capabilities. The timeline starts at GeoMet's default time and includes available times through the following 24 hours. Tile requests set `TIME` for the selected frame and `DIM_REFERENCE_TIME` for the model run. MapLibre fills in the Web Mercator bounds and requests interpolated 256 px PNG tiles directly from GeoMet. The URL includes a custom `SLD_BODY` palette. GeoMet assigns one color per temperature interval after spatial interpolation. The palette uses 0.5 °C steps from 5 °C through 35 °C, where its colors change fastest, with coarser steps elsewhere. The runtime raster layer sits below the basemap outlines and requests imagery through source zoom 10 to reduce pixelation when zooming in. The model has a 15 km grid.
+7. Previous and next buttons step through each layer's available frames. The center readout shows the displayed frame's time in the forecast location's time zone. While tiles load or if a frame fails, the map keeps showing the previous frame and its timestamp. Each metadata request has a five-second deadline. Temperature uses the default tiles from the backend template if the GeoMet capabilities request fails or times out. The basemap remains available when a weather overlay cannot load.
 
 The map is **non-interactive until clicked**: the container starts `pointer-events: none` (wheel/touch pass through to the page), and a focusable parent (`group`, `tabindex="-1"`, with an `onpointerdown` focus shim for iOS) flips it to `auto` via `group-focus-within` while focused. Clicking out reverts it.
 
@@ -113,8 +113,8 @@ The map is **non-interactive until clicked**: the container starts `pointer-even
 | Pirate Weather | `server/forecast.go` | Forecast source. Uses `extend=hourly`. Also calls the Time Machine endpoint (`timemachine.pirateweather.net`) to backfill today's elapsed hours for `hourlyFromMidnight`. Both use `PIRATE_WEATHER_KEY`. |
 | Nominatim | `server/geocode.go` | Search and reverse geocoding. Sets `User-Agent: rainbgone/1.0`. |
 | OpenFreeMap | map style JSON files | Vector basemap tiles + glyphs (roads, borders, water, city labels). No API key required. |
-| LibreWXR | `frontend/src/lib/Map.svelte` | Radar overlay (RainViewer-compatible). Public `api.librewxr.net`, no API key, CC-BY (attribution required). Only loaded when `precipitationSoon` is true. |
-| MSC GeoMet | `server/temperature_map.go`, `frontend/src/lib/Map.svelte` | Global 2 m air temperature from ECCC's GDPS model. Browser requests tiles directly from `geo.meteo.gc.ca`, with no API key. The layer links to the [ECCC attribution licence](https://eccc-msc.github.io/open-data/licence/readme_en/). |
+| LibreWXR | `frontend/src/lib/Map/map-frames.ts` | Radar overlay (RainViewer-compatible). Public `api.librewxr.net`, no API key, CC-BY (attribution required). Loaded when Radar is selected. |
+| MSC GeoMet | `server/temperature_map.go`, `frontend/src/lib/Map/map-frames.ts` | Global 2 m air temperature from ECCC's GDPS model. Browser requests forecast metadata and tiles directly from `geo.meteo.gc.ca`, with no API key. The layer links to the [ECCC attribution licence](https://eccc-msc.github.io/open-data/licence/readme_en/). |
 
 ## Caching
 
@@ -132,7 +132,7 @@ Each cache is capped at 256 entries and 16 MiB of keys and response bodies. Read
 
 Run `go test -race ./...` and `go vet ./...` from the repository root. Backend tests replace provider HTTP transports with controlled responses and dummy configuration; they never need `.env` or live API access. `.github/workflows/test.yml` runs these checks on pushes and pull requests.
 
-From `frontend/`, run `npm test` (or `npm run test:watch`). Vitest runs server and helper tests in Node, while Svelte component tests select jsdom and use Svelte Testing Library. Network calls are mocked. CI also runs `npm run check` and `npm run build`.
+From `frontend/`, run `npm test` (or `npm run test:watch`). Vitest defaults to Node. Svelte component tests use jsdom and Svelte Testing Library. The map provider tests use jsdom for XML parsing and call the loaders directly. Raster lifecycle tests exercise the layer operations without mounting the toolbar. Network calls are mocked. CI also runs `npm run check` and `npm run build`.
 
 Weather provider URLs contain an API key. Network failures are converted to safe errors before they can reach logs, and forecast failures return generic public errors.
 

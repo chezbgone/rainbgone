@@ -2,7 +2,7 @@
 	import Current from '$lib/Current.svelte';
 	import Hourly from '$lib/Hourly.svelte';
 	import Daily from '$lib/Daily/Daily.svelte';
-	import LazyMap from '$lib/LazyMap.svelte';
+	import LazyMap from '$lib/Map/LazyMap.svelte';
 	import type { Forecast } from './types';
 	import { classifyWeather, Weather } from '$lib/common/weather';
 	import Minutely from '$lib/Minutely.svelte';
