@@ -67,12 +67,16 @@
 
 {#if hours.length > 1}
 	<div>
-		<h3 class="mb-1 text-center text-xl font-medium text-neutral-600 sm:text-2xl">{label}</h3>
-		<div class="relative">
+		<h3
+			class="sticky left-0 mb-1 w-[100cqw] text-center text-xl font-medium text-neutral-600 sm:text-2xl"
+		>
+			{label}
+		</h3>
+		<div class="grid">
 			<svg
 				viewBox="0 0 {width} {height}"
 				preserveAspectRatio="none"
-				class="h-auto min-h-28 w-full"
+				class="col-start-1 row-start-1 h-auto min-h-28 w-full"
 				role="img"
 				aria-label="{label} chart"
 			>
@@ -99,18 +103,16 @@
 				{/each}
 			</svg>
 
-			<!-- Y-axis value labels as an HTML overlay (the plot itself is edge-to-edge, so
-			     there's no SVG gutter for them). On wide viewports there's room outside
-			     <main> to the left, so labels sit there, off the plot. Below that breakpoint
-			     they fall back to overlaying above the gridlines so nothing clips. -->
-			{#each bounds.ticks as tick (tick)}
-				<span
-					class="pointer-events-none absolute left-1 -translate-y-1/2 bg-white/85 px-0.5 text-xs whitespace-nowrap text-neutral-500 min-[960px]:right-full min-[960px]:left-auto min-[960px]:mr-2 sm:text-sm"
-					style="top: {(yScale(tick) / height) * 100}%"
-				>
-					{number(tick)}{unit}
-				</span>
-			{/each}
+			<div class="pointer-events-none sticky left-0 col-start-1 row-start-1 w-[100cqw]">
+				{#each bounds.ticks as tick (tick)}
+					<span
+						class="absolute left-1 -translate-y-1/2 bg-white/85 px-0.5 text-xs whitespace-nowrap text-neutral-500 sm:text-sm"
+						style="top: {(yScale(tick) / height) * 100}%"
+					>
+						{number(tick)}{unit}
+					</span>
+				{/each}
+			</div>
 		</div>
 		<div class="mt-1 text-neutral-500">
 			<HourLabels {hours} {timezone} />

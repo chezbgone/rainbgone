@@ -11,15 +11,14 @@
 	let { hours, timezone, showTemperature = false }: Props = $props();
 </script>
 
-<div class={['@container relative text-xs', showTemperature ? 'h-12' : 'h-4']}>
+<div class={['relative text-xs', showTemperature ? 'h-12' : 'h-4']}>
 	{#each hours as hour, i (hour.time)}
 		{@const last = i === hours.length - 1}
 		{#if i % 2 === 0 && (showTemperature || !last)}
 			<div
 				class={[
 					'absolute top-0 whitespace-nowrap',
-					last ? '-translate-x-full' : i > 0 && '-translate-x-1/2',
-					i % 4 !== 0 && 'hidden @min-[36rem]:block'
+					last ? '-translate-x-full' : i > 0 && '-translate-x-1/2'
 				]}
 				style:left={`${(i / (hours.length - 1)) * 100}%`}
 			>
@@ -27,7 +26,7 @@
 					{formatUnixTime(hour.time, timezone)}
 				</div>
 				{#if showTemperature}
-					<div class="text-base font-light @min-[36rem]:text-lg">
+					<div class="text-lg font-light">
 						{Math.round(hour.temperature)}°
 					</div>
 				{/if}

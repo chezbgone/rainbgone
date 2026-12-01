@@ -20,6 +20,20 @@ it('can transition between unavailable and populated timelines', async () => {
 	expect(getByText('No hourly timeline is available.')).toBeTruthy();
 });
 
+it('provides a keyboard-focusable scroller unless the strip shares the charts’ scroller', async () => {
+	const { getByRole, queryByRole, getAllByTestId, rerender } = render(Stripes, {
+		hours: Array.from({ length: 25 }, (_, i) => hour(time + i * 3600)),
+		timezone: 'UTC'
+	});
+	const scroller = getByRole('region', { name: 'Hourly forecast timeline' });
+	expect(scroller.getAttribute('tabindex')).toBe('0');
+	expect(getAllByTestId('timeline-hour-label')).toHaveLength(13);
+
+	await rerender({ embedded: true });
+	expect(queryByRole('region', { name: 'Hourly forecast timeline' })).toBeNull();
+	expect(getAllByTestId('timeline-hour-label')).toHaveLength(13);
+});
+
 it('renders weather periods without treating the closing tick as another hour', () => {
 	const hours = [
 		hour(time),

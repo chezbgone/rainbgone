@@ -2,6 +2,7 @@
 	import { clampXFraction, hourFromXFraction, hourXFraction } from './Charts/geometry';
 	import { Spring } from 'svelte/motion';
 	import { untrack, type Snippet } from 'svelte';
+	import TimelineViewport from '$lib/common/TimelineViewport.svelte';
 	import type { Forecast } from '$lib/Forecast/types';
 
 	type HourlyDatum = Forecast['hourly']['data'][number];
@@ -13,15 +14,8 @@
 
 	let { hours, children }: Props = $props();
 
-	// Scrubber: a single overlay div positioned over the whole Stripes + InstantDetails + chart
-	// stack, driven purely by pointer position + the shared hour<->fraction geometry
-	// (src/lib/Details/Charts/geometry.ts). None of the wrapped components know about it. It's
-	// always visible — starting at the current time when the day spans "now" (today), or
-	// centered on the day otherwise — tracks the pointer continuously (not snapped to hour
-	// columns), and only moves while click/touch-dragging, not on plain hover. The rendered
-	// position trails the pointer with a critically damped spring (drag "friction") rather
-	// than snapping straight to it. Because the charts and Stripes' ticks both place hour `i`
-	// at fraction `i / (hours.length - 1)`, one straight line stays correct over both.
+	// The stripes, charts and scrubber place each hour at the same fraction of the
+	// scrollable track, so the line stays aligned with both plots as they scroll.
 
 	// Starting fraction: the current time's position if `hours` spans "now" (i.e. this is
 	// today), otherwise centered. Read once per day (see the recenter effect below), so this
@@ -49,24 +43,27 @@
 		damping: 1,
 		precision: 0.0001
 	});
-	let dragging = $state(false);
+	let viewport = $state<HTMLDivElement>();
+	let surface = $state<HTMLDivElement>();
+	let dragPointer: number | undefined;
 
 	// Follow the pointer's target fraction with spring friction.
 	$effect(() => {
 		position.target = targetFraction;
 	});
 
-	// Recenter only when the day actually changes (new hourly series), snapping instantly.
-	// `dayKey` is the effect's only dependency and is stable during a drag, so this can't fire
-	// mid-drag. The untrack is belt-and-suspenders: the block only writes (writes don't create
-	// dependencies anyway), but it guarantees no future read in here accidentally subscribes.
+	// Bring the starting hour into view on mount and when the day changes.
 	const dayKey = $derived(hours[0]?.time);
 	$effect(() => {
 		dayKey;
+		const scrollport = viewport;
+		const track = surface;
+		if (!scrollport || !track) return;
 		untrack(() => {
 			const f = initialFraction(hours);
 			targetFraction = f;
 			position.set(f, { instant: true });
+			scrollport.scrollLeft = f * track.offsetWidth - scrollport.clientWidth / 2;
 		});
 	});
 
@@ -77,20 +74,22 @@
 	}
 
 	function handlePointerDown(e: PointerEvent) {
-		if (hours.length < 2) return;
-		dragging = true;
+		if (hours.length < 2 || e.pointerType === 'touch') return;
+		dragPointer = e.pointerId;
 		(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
 		updateFromPointer(e);
 	}
 
 	function handlePointerMove(e: PointerEvent) {
-		if (!dragging) return;
-		updateFromPointer(e);
+		if (e.pointerId === dragPointer) updateFromPointer(e);
 	}
 
-	function handlePointerUp(e: PointerEvent) {
-		dragging = false;
-		(e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
+	function finishPointer(e: PointerEvent) {
+		if (e.pointerId === dragPointer) dragPointer = undefined;
+		// Native scrolling cancels the touch pointer. A tap can select an hour on release.
+		if (e.type === 'pointerup' && e.pointerType === 'touch' && e.isPrimary && hours.length > 1) {
+			updateFromPointer(e);
+		}
 	}
 
 	const scrubberLeftPercent = $derived(position.current * 100);
@@ -105,22 +104,24 @@
      yet (role="slider", aria-valuemin/max/now, ArrowLeft/Right to step by an hour), so keyboard
      and screen-reader users can't move the scrubber — InstantDetails stays at the centered hour
      for them. TODO: add slider semantics + arrow-key handling. -->
-<div
-	class="relative touch-none select-none"
-	onpointerdown={handlePointerDown}
-	onpointermove={handlePointerMove}
-	onpointerup={handlePointerUp}
-	onpointercancel={handlePointerUp}
->
-	<!-- Translucent band centered on the scrubber position, with the 1px line nested inside.
-	     A same-height band (inset-y-0) glows only horizontally — unlike a box-shadow spread,
-	     which would bleed above and below the line. Position is set once, on the wrapper. -->
+<TimelineViewport hourCount={hours.length} bind:viewport>
 	<div
-		class="pointer-events-none absolute inset-y-0 flex w-8 -translate-x-1/2 justify-center bg-red-500/5"
-		style="left: {scrubberLeftPercent}%"
+		bind:this={surface}
+		class="relative select-none"
+		onpointerdown={handlePointerDown}
+		onpointermove={handlePointerMove}
+		onpointerup={finishPointer}
+		onpointercancel={finishPointer}
 	>
-		<div class="w-px bg-red-400"></div>
-	</div>
+		<div class="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+			<div
+				class="absolute inset-y-0 flex w-8 -translate-x-1/2 justify-center bg-red-500/5"
+				style="left: {scrubberLeftPercent}%"
+			>
+				<div class="w-px bg-red-400"></div>
+			</div>
+		</div>
 
-	{@render children(scrubbedHour)}
-</div>
+		{@render children(scrubbedHour)}
+	</div>
+</TimelineViewport>

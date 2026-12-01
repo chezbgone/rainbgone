@@ -31,8 +31,10 @@
 	{#if data.hourly.length > 0}
 		<Scrubber hours={data.hourly}>
 			{#snippet children(hour)}
-				<Stripes hours={data.hourly} timezone={data.timezone} />
-				<InstantDetails hours={data.hourly} {hour} />
+				<Stripes hours={data.hourly} timezone={data.timezone} embedded />
+				<div class="sticky left-0 w-[100cqw]">
+					<InstantDetails hours={data.hourly} {hour} />
+				</div>
 				<HourlyCharts hours={data.hourly} timezone={data.timezone} />
 			{/snippet}
 		</Scrubber>
