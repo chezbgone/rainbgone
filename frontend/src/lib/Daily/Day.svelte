@@ -38,11 +38,13 @@
 </script>
 
 <details bind:open={opened}>
-	<summary class="group flex items-center px-4 py-2 hover:cursor-pointer hover:bg-gray-50">
+	<summary
+		class="group mx-auto grid max-w-[44rem] grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-1 px-2 py-2 hover:cursor-pointer hover:bg-gray-50 sm:px-4"
+	>
 		<img src={`/weather-icons/${dailyIcon}.png`} alt={dailyIcon} class="h-8" />
-		<span class="mx-2 w-16">{getDayName(daily.time)}</span>
-		<span class="relative mx-16 flex h-4 w-lg items-center">
-			<span class="absolute ml-[-30px] text-right" style="left: {left}%"
+		<span class="w-12 text-sm sm:mx-2 sm:w-16 sm:text-base">{getDayName(daily.time)}</span>
+		<span class="relative mx-9 flex h-4 items-center text-sm sm:mx-16 sm:text-base">
+			<span class="absolute -ml-1 -translate-x-full" style="left: {left}%"
 				>{Math.round(daily.temperatureMin)}°</span
 			>
 			<span
@@ -53,9 +55,7 @@
           width: {width}%;
         "
 			></span>
-			<span class="absolute ml-[5px] text-left" style="left: {right}%"
-				>{Math.round(daily.temperatureMax)}°</span
-			>
+			<span class="absolute ml-1" style="left: {right}%">{Math.round(daily.temperatureMax)}°</span>
 		</span>
 		<svg
 			class="fill-neutral-500 group-hover:opacity-80"
@@ -79,8 +79,10 @@
 		</svg>
 	</summary>
 	<div class="border-b border-neutral-400 py-2">
-		<div class="text-xl font-light">{daily.summary}</div>
-		<div class="my-2 inline-flex items-center gap-16 text-neutral-800">
+		<div class="text-xl font-light wrap-anywhere">{daily.summary}</div>
+		<div
+			class="my-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-neutral-800 sm:gap-x-8 lg:gap-x-16"
+		>
 			<div>
 				<span class="text-2xl">{Math.round(daily.temperatureMin)}°</span>
 				<span class="font-light">{formatUnixTime(daily.temperatureMinTime, timezone)}</span>

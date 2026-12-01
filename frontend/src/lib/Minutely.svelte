@@ -124,13 +124,14 @@
 </script>
 
 {#if hasPrecip}
-	<div class="mx-auto pt-2 text-center">
-		<div class="text-lg font-light">Next Hour: {minutely.summary}</div>
+	<div class="mx-auto px-4 pt-2 text-center">
+		<div class="text-lg font-light wrap-anywhere">Next Hour: {minutely.summary}</div>
 
-		<div class="inline-flex items-start pt-4">
-			<div class="w-[350px]">
-				<div class="relative h-[120px] w-[350px]">
-					<canvas bind:this={canvas} {width} {height} class="block h-[120px] w-[350px]"></canvas>
+		<div class="mx-auto flex max-w-fit items-start gap-2 pt-4">
+			<div class="min-w-0">
+				<div class="relative h-[120px]">
+					<canvas bind:this={canvas} {width} {height} class="block h-full w-[350px] max-w-full"
+					></canvas>
 					<div class="pointer-events-none absolute inset-x-0 top-0 h-full">
 						{#each Array(3) as _}
 							<div
@@ -161,7 +162,7 @@
 				</div>
 			</div>
 
-			<div class="ml-2 flex h-[120px] flex-col justify-around text-left text-xs font-light">
+			<div class="flex h-[120px] shrink-0 flex-col justify-around text-left text-xs font-light">
 				<div>Heavy</div>
 				<div>Medium</div>
 				<div>Light</div>

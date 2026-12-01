@@ -11,7 +11,9 @@
 	const hours = $derived(hourly.data.slice(0, 25));
 </script>
 
-<div class="text-center text-2xl font-light">
-	{hourly.summary}
+<div class="px-4">
+	<div class="text-center text-xl font-light wrap-anywhere sm:text-2xl">
+		{hourly.summary}
+	</div>
+	<Stripes {hours} {timezone} />
 </div>
-<Stripes {hours} {timezone} />

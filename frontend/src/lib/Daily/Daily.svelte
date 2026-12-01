@@ -20,9 +20,9 @@
 	const maxTemp = $derived(Math.max(...days.map((d) => d.temperatureMax)));
 </script>
 
-<div class="m-8 text-center">
-	<div class="m-4 text-xl font-light">{daily.summary}</div>
-	<div class="flex flex-col items-center gap-2">
+<div class="mx-auto my-8 max-w-[832px] px-4 text-center">
+	<div class="my-4 text-xl font-light wrap-anywhere">{daily.summary}</div>
+	<div class="flex flex-col gap-2">
 		{#each days.slice(0, 7) as day, i}
 			<Day
 				today={i === 0}

@@ -14,7 +14,7 @@
 	const currentIcon = $derived(currently.icon === 'thunderstorm' ? 'rain' : currently.icon);
 </script>
 
-<div class="flex justify-center gap-4 bg-neutral-100 py-2 text-sm">
+<div class="flex flex-wrap justify-center gap-x-4 gap-y-1 bg-neutral-100 px-4 py-2 text-sm">
 	<Measurement label="Wind">
 		{currently.windSpeed.toFixed(1)} mph
 		<WindDirection bearing={currently.windBearing} />
@@ -36,14 +36,20 @@
 	</Measurement>
 </div>
 
-<div class="mt-4 text-center">
-	<div class="inline-flex items-center gap-4">
-		<img width="84" height="84" src={`/weather-icons/${currentIcon}.png`} alt="" />
-		<div>
-			<div class="text-4xl/12 font-semibold">
+<div class="mt-4 px-4 text-center">
+	<div class="inline-flex items-center gap-2 sm:gap-4">
+		<img
+			width="84"
+			height="84"
+			src={`/weather-icons/${currentIcon}.png`}
+			alt=""
+			class="w-16 shrink-0 sm:w-[84px]"
+		/>
+		<div class="min-w-0">
+			<div class="text-2xl leading-tight font-semibold wrap-anywhere sm:text-4xl/12">
 				{Math.round(currently.temperature)}° {currently.summary}.
 			</div>
-			<div class="flex gap-2 text-sm">
+			<div class="flex flex-wrap justify-center gap-x-2 text-sm sm:justify-start">
 				<Measurement label="Feels Like">
 					{Math.round(currently.apparentTemperature)}°
 				</Measurement>

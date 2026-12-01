@@ -18,16 +18,18 @@
 	}
 </script>
 
-<nav class="relative flex justify-center gap-4 bg-neutral-200 py-2">
+<nav
+	class="relative flex flex-col items-center gap-2 bg-neutral-200 px-4 py-2 sm:flex-row sm:justify-center"
+>
 	{#if props.back}
 		<a
 			href={props.back}
-			class="absolute top-1/2 left-4 -translate-y-1/2 text-sky-600 hover:underline"
+			class="self-start text-sky-600 hover:underline sm:absolute sm:top-1/2 sm:left-4 sm:-translate-y-1/2"
 		>
 			← Go Back
 		</a>
 	{/if}
-	<form onsubmit={onSubmit} class="w-2/5">
+	<form onsubmit={onSubmit} class="w-full sm:w-2/5">
 		<input
 			type="text"
 			class="w-full rounded-full bg-white px-4 text-center text-lg focus:outline-none"
