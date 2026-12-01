@@ -20,7 +20,11 @@
 		timezone={data.timezone}
 	/>
 
-	<p class="mx-1 mt-5 mb-8 text-center text-[2rem] leading-tight font-light">{data.day.summary}</p>
+	<p
+		class="mx-1 mt-5 mb-8 text-center text-2xl leading-tight font-light wrap-anywhere sm:text-[2rem]"
+	>
+		{data.day.summary}
+	</p>
 
 	<DayHighlights day={data.day} timezone={data.timezone} />
 

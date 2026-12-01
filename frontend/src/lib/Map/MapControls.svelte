@@ -52,7 +52,9 @@
 {/snippet}
 
 <div class="shrink-0 border-y border-neutral-200 bg-neutral-100 text-neutral-800">
-	<div class="flex flex-wrap items-center justify-center gap-x-6 gap-y-1 px-3 py-0.5">
+	<div
+		class="flex flex-col items-center justify-center gap-x-6 gap-y-1 px-3 py-0.5 min-[26rem]:flex-row"
+	>
 		<div class="relative">
 			<select
 				aria-label="Map layer"
@@ -76,7 +78,7 @@
 		<div
 			role="group"
 			aria-label={`${timelineLayer} timeline`}
-			class="grid grid-cols-[auto_minmax(9rem,auto)_auto] items-center gap-1"
+			class="grid w-full max-w-64 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 min-[26rem]:w-auto min-[26rem]:grid-cols-[auto_minmax(9rem,auto)_auto]"
 		>
 			<button
 				type="button"
@@ -89,14 +91,14 @@
 				></span>
 			</button>
 			<div
-				class="grid min-h-9 content-center px-5 text-center leading-tight"
+				class="grid min-h-9 content-center px-3 text-center leading-tight min-[26rem]:px-5"
 				aria-live="polite"
 				aria-atomic="true"
 			>
 				<div class="relative grid justify-self-center">
 					{#if displayedTime != null}
 						<time
-							class="text-sm font-semibold whitespace-nowrap tabular-nums"
+							class="text-sm font-semibold wrap-anywhere tabular-nums"
 							datetime={new Date(displayedTime * 1000).toISOString()}
 						>
 							{frameTimeFormatter.format(displayedTime * 1000)}
@@ -110,7 +112,7 @@
 					{/if}
 				</div>
 				{#if frameError}
-					<span class="text-xs text-neutral-600">{frameError}</span>
+					<span class="text-xs wrap-anywhere text-neutral-600">{frameError}</span>
 				{/if}
 			</div>
 			<button

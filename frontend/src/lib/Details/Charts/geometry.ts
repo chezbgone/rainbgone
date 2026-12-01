@@ -113,7 +113,7 @@ function niceNumber(range: number, round: boolean): number {
 export const CHART_VIEW_WIDTH = 900;
 export const CHART_VIEW_HEIGHT = 250;
 export const CHART_MARGIN_TOP = 12;
-export const CHART_MARGIN_BOTTOM = 28;
+export const CHART_MARGIN_BOTTOM = 12;
 
 function hourXScale(hourCount: number): Scale {
 	return linearScale([0, hourCount - 1], [0, CHART_VIEW_WIDTH]);

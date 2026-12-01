@@ -8,7 +8,7 @@
 		CHART_MARGIN_TOP as marginTop,
 		CHART_MARGIN_BOTTOM as marginBottom
 	} from './geometry';
-	import { formatUnixTime } from '$lib/common/time';
+	import HourLabels from '$lib/common/HourLabels.svelte';
 	import { number } from '$lib/common/format';
 	import type { Forecast } from '$lib/Forecast/types';
 
@@ -63,21 +63,19 @@
 			)
 		}))
 	);
-
-	// Label every other hour, matching the hourly-stripe ticks; skip the closing boundary
-	// tick so the last label doesn't crowd the axis.
-	const xTicks = $derived(
-		hours
-			.map((h, i) => ({ i, time: h.time }))
-			.filter((t) => t.i % 2 === 0 && t.i !== hours.length - 1)
-	);
 </script>
 
 {#if hours.length > 1}
 	<div>
-		<h3 class="mb-1 text-center text-2xl font-medium text-neutral-600">{label}</h3>
+		<h3 class="mb-1 text-center text-xl font-medium text-neutral-600 sm:text-2xl">{label}</h3>
 		<div class="relative">
-			<svg viewBox="0 0 {width} {height}" class="w-full" role="img" aria-label="{label} chart">
+			<svg
+				viewBox="0 0 {width} {height}"
+				preserveAspectRatio="none"
+				class="h-auto min-h-28 w-full"
+				role="img"
+				aria-label="{label} chart"
+			>
 				{#each bounds.ticks as tick (tick)}
 					<line
 						x1={0}
@@ -87,18 +85,6 @@
 						stroke="#e5e5e5"
 						stroke-width="1"
 					/>
-				{/each}
-
-				{#each xTicks as tick (tick.i)}
-					<text
-						x={tick.i === 0 ? xScale(tick.i) + 4 : xScale(tick.i)}
-						y={height - 8}
-						text-anchor={tick.i === 0 ? 'start' : 'middle'}
-						class="fill-neutral-500"
-						font-size="14"
-					>
-						{formatUnixTime(tick.time, timezone)}
-					</text>
 				{/each}
 
 				{#each paths as path (path.color)}
@@ -119,12 +105,15 @@
 			     they fall back to overlaying above the gridlines so nothing clips. -->
 			{#each bounds.ticks as tick (tick)}
 				<span
-					class="pointer-events-none absolute left-1 -translate-y-1/2 text-sm whitespace-nowrap text-neutral-500 min-[960px]:right-full min-[960px]:left-auto min-[960px]:mr-2"
+					class="pointer-events-none absolute left-1 -translate-y-1/2 bg-white/85 px-0.5 text-xs whitespace-nowrap text-neutral-500 min-[960px]:right-full min-[960px]:left-auto min-[960px]:mr-2 sm:text-sm"
 					style="top: {(yScale(tick) / height) * 100}%"
 				>
 					{number(tick)}{unit}
 				</span>
 			{/each}
+		</div>
+		<div class="mt-1 text-neutral-500">
+			<HourLabels {hours} {timezone} />
 		</div>
 	</div>
 {/if}
