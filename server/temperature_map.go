@@ -9,10 +9,13 @@ import (
 	"strings"
 )
 
-const temperatureLayer = "GDPS_15km_AirTemp_2m"
+const (
+	geoMetURL        = "https://geo.meteo.gc.ca/geomet"
+	temperatureLayer = "GDPS_15km_AirTemp_2m"
+)
 
 // MapLibre fills in the Web Mercator bounds for each tile and requests it directly.
-var temperatureTileURL = "https://geo.meteo.gc.ca/geomet?" +
+var temperatureTileURL = geoMetURL + "?" +
 	"SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&CRS=EPSG:3857&BBOX={bbox-epsg-3857}" +
 	"&WIDTH=256&HEIGHT=256&LAYERS=" + temperatureLayer + "&STYLES=&FORMAT=image/png&TRANSPARENT=TRUE" +
 	"&INTERPOLATION=TRUE&SLD_BODY=" + url.QueryEscape(temperatureMapStyle())

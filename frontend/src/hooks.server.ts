@@ -2,13 +2,19 @@ import type { Handle } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
 
 const apiProxyTarget = env.API_PROXY_TARGET ?? env.VITE_API_PROXY_TARGET ?? 'http://localhost:8080';
+const apiPaths = new Set([
+	'/api/forecast',
+	'/api/geocode',
+	'/api/temperature-map',
+	'/api/temperature-map/labels'
+]);
 
 export const handle: Handle = async ({ event, resolve }) => {
 	if (!event.url.pathname.startsWith('/api/')) {
 		return resolve(event);
 	}
 
-	if (!['/api/forecast', '/api/geocode', '/api/temperature-map'].includes(event.url.pathname)) {
+	if (!apiPaths.has(event.url.pathname)) {
 		return new Response('Not found', { status: 404 });
 	}
 	if (!['GET', 'HEAD'].includes(event.request.method)) {

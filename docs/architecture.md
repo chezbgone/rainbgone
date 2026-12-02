@@ -25,6 +25,7 @@ Current backend routes are registered in `server/server.go`:
 | `/geocode` | `GeocodeHandler` | Convert an address into one geocoded result. |
 | `/forecast` | `ForecastHandler` | Fetch forecast data and attach a reverse-geocoded formatted address. |
 | `/temperature-map` | `temperatureMapHandler` | Return the GeoMet temperature tile URL template as JSON (`tileUrl`). |
+| `/temperature-map/labels` | `temperatureLabelsHandler` | Return GeoMet city temperatures in Celsius for a particular model run and forecast hour. |
 
 The backend uses the standard library `net/http` package. There is no separate router framework.
 
@@ -114,7 +115,7 @@ The map is **non-interactive until clicked**: the container starts `pointer-even
 | Nominatim | `server/geocode.go` | Search and reverse geocoding. Sets `User-Agent: rainbgone/1.0`. |
 | OpenFreeMap | map style JSON files | Vector basemap tiles + glyphs (roads, borders, water, city labels). No API key required. |
 | LibreWXR | `frontend/src/lib/Map/map-frames.ts` | Radar overlay (RainViewer-compatible). Public `api.librewxr.net`, no API key, CC-BY (attribution required). Loaded when Radar is selected. |
-| MSC GeoMet | `server/temperature_map.go`, `frontend/src/lib/Map/map-frames.ts` | Global 2 m air temperature from ECCC's GDPS model. Browser requests forecast metadata and tiles directly from `geo.meteo.gc.ca`, with no API key. The layer links to the [ECCC attribution licence](https://eccc-msc.github.io/open-data/licence/readme_en/). |
+| MSC GeoMet | `server/temperature_map.go`, `server/temperature_labels.go`, `frontend/src/lib/Map/map-frames.ts` | Global 2 m air temperature from ECCC's GDPS model. Browser requests forecast metadata and tiles directly from `geo.meteo.gc.ca`. The server samples city points with WMS GetFeatureInfo, validates both returned times, and shares concurrent lookups. The layer links to the [ECCC attribution licence](https://eccc-msc.github.io/open-data/licence/readme_en/). |
 
 ## Caching
 
@@ -125,8 +126,9 @@ All caches use `server/cache.go`.
 | Forecast | `lat,lng` | 1 minute |
 | Time Machine | `lat,lng` | 1 minute |
 | Reverse geocode | `lat,lng` | 24 hours |
+| Temperature city samples | city coordinates, model run, forecast hour | 24 hours |
 
-Each cache is capped at 256 entries and 16 MiB of keys and response bodies. Reads remove expired entries; writes prune expired entries and evict the earliest-expiring entries until both limits fit. Oversized responses are served without caching. Memory remains bounded even when expired locations are never requested again. The cache is in memory only. It is not shared across processes or persisted across restarts.
+Caches default to a 256-entry limit. The temperature sample cache allows up to 2,048 entries. Each cache is also capped at 16 MiB of keys and response bodies. Reads remove expired entries; writes prune expired entries and evict the earliest-expiring entries until both limits fit. Oversized responses are served without caching. Memory remains bounded even when expired locations are never requested again. The cache is in memory only. It is not shared across processes or persisted across restarts.
 
 ## Tests
 
@@ -149,7 +151,7 @@ Weather provider URLs contain an API key. Network failures are converted to safe
 
 The frontend uses `/api/...` for backend calls.
 
-`frontend/src/hooks.server.ts` handles the proxy in both Vite development and the production SvelteKit server. The allowlist is `/api/forecast`, `/api/geocode`, and `/api/temperature-map`, using GET or HEAD. Unknown API paths return 404 and unsupported methods return 405. The handler assigns the path and query to the configured backend URL without permitting a path to replace its origin, forwards only the Accept header, and does not follow redirects. Connection failures return a generic 502.
+`frontend/src/hooks.server.ts` handles the proxy in both Vite development and the production SvelteKit server. The allowlist is `/api/forecast`, `/api/geocode`, `/api/temperature-map`, and `/api/temperature-map/labels`, using GET or HEAD. Unknown API paths return 404 and unsupported methods return 405. The handler assigns the path and query to the configured backend URL without permitting a path to replace its origin, forwards only the Accept header, and does not follow redirects. Connection failures return a generic 502.
 
 The handler strips the `/api` prefix before forwarding to the Go backend. For example:
 
