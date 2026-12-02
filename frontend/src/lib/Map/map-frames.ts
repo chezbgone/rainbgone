@@ -2,6 +2,7 @@ export interface MapFrame {
 	time: number | null;
 	kind: 'observed' | 'forecast';
 	tileUrl: string;
+	modelRun?: string;
 }
 
 interface WeatherMaps {
@@ -117,13 +118,14 @@ async function loadTemperatureForecasts(tileUrl: string, signal: AbortSignal): P
 		.split(',')
 		.flatMap((entry) => forecastTimes(entry, start, start + 24 * HOUR_MS));
 	const toUTC = (time: number) => new Date(time).toISOString().replace('.000Z', 'Z');
-	const modelRun = encodeURIComponent(toUTC(runTime));
+	const modelRun = toUTC(runTime);
 	return Array.from(new Set(available))
 		.sort((a, b) => a - b)
 		.map((time) => ({
 			time: time / 1000,
 			kind: 'forecast',
-			tileUrl: `${tileUrl}&TIME=${encodeURIComponent(toUTC(time))}&DIM_REFERENCE_TIME=${modelRun}`
+			tileUrl: `${tileUrl}&TIME=${encodeURIComponent(toUTC(time))}&DIM_REFERENCE_TIME=${encodeURIComponent(modelRun)}`,
+			modelRun
 		}));
 }
 

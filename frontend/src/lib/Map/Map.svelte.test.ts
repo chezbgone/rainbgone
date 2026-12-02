@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render } from '@testing-library/svelte';
+import type { Feature, Point } from 'geojson';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import WeatherMap from './Map.svelte';
 import {
@@ -12,6 +13,7 @@ import {
 	latest,
 	mockMapFetch,
 	nextForecast,
+	referenceTime,
 	temperatureMapResponse,
 	temperatureTileUrl,
 	timedTileUrl,
@@ -41,12 +43,32 @@ function renderMap(props: Partial<typeof defaultProps> = {}) {
 		next: view.getByRole('button', { name: 'Next interval' }) as HTMLButtonElement,
 		selectLayer: (value: 'Radar' | 'Temperature') => fireEvent.change(layer, { target: { value } }),
 		time: () => view.container.querySelector('time'),
-		stagedTiles: () => map.addSource.mock.lastCall?.[1].tiles
+		stagedTiles: () => map.latestRasterSource()?.[1].tiles
 	};
 }
 
 function radarTime(frame: { time: number }) {
 	return new Date(frame.time * 1000).toISOString();
+}
+
+function place(
+	name: string,
+	rank: number,
+	coordinates: [number, number],
+	id?: number
+): Feature<Point> {
+	return {
+		type: 'Feature',
+		id,
+		geometry: { type: 'Point', coordinates },
+		properties: { name, rank, class: 'city' }
+	};
+}
+
+function cityValues(map: MapMock) {
+	const data = map.geojsonSources.get('temperature-city-values')?.data;
+	if (typeof data !== 'object' || data.type !== 'FeatureCollection') return [];
+	return data.features.map((feature) => feature.properties?.label);
 }
 
 beforeEach(() => {
@@ -183,16 +205,226 @@ it('loads a pinned temperature forecast under the basemap outlines and steps thr
 });
 
 it('falls back to the current temperature map if forecast times are unavailable', async () => {
-	mockMapFetch()
+	const fetchMock = mockMapFetch()
 		.mockResolvedValueOnce(temperatureMapResponse())
 		.mockResolvedValueOnce(new Response(null, { status: 503 }));
 	const { view, map, previous, next, stagedTiles } = renderMap({ precipitationSoon: false });
+	map.queryRenderedFeatures.mockReturnValue([place('Seattle', 2, [-122.33, 47.6])]);
 	await map.loadStyle();
+	await map.emitRender();
+	await map.emitIdle();
 	expect(stagedTiles()).toEqual([temperatureTileUrl]);
 	await map.emitSourceData();
 	expect(view.getByText('Current')).toBeTruthy();
 	expect(previous.disabled).toBe(true);
 	expect(next.disabled).toBe(true);
+	expect(map.getLayer('temperature-city-names')).toMatchObject({
+		source: 'v3-openmaptiles',
+		'source-layer': 'place',
+		layout: { 'text-field': ['get', 'name'] }
+	});
+	expect(cityValues(map)).toEqual([]);
+	expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the name layer in place and shows only the displayed frame’s temperatures during rapid steps', async () => {
+	let finishMiddle!: (response: Response) => void;
+	let finishLast!: (response: Response) => void;
+	const middleResponse = new Promise<Response>((resolve) => (finishMiddle = resolve));
+	const lastResponse = new Promise<Response>((resolve) => (finishLast = resolve));
+	const fetchMock = mockMapFetch()
+		.mockResolvedValueOnce(temperatureMapResponse())
+		.mockResolvedValueOnce(capabilities(`${currentForecast},${nextForecast},${lastForecast}`))
+		.mockResolvedValueOnce(Response.json({ celsius: [10, null] }))
+		.mockReturnValueOnce(middleResponse)
+		.mockReturnValueOnce(lastResponse);
+	const { map, previous, next, time } = renderMap({ precipitationSoon: false });
+	map.queryRenderedFeatures.mockReturnValue([
+		place('Seattle', 2, [-122.33, 47.6]),
+		place('Port Angeles', 15, [-123.43, 48.12]),
+		place('Seattle', 2, [-122.33, 47.6])
+	]);
+	await map.loadStyle();
+	await map.emitRender();
+	await map.emitIdle();
+	const names = map.getLayer('temperature-city-names');
+	expect(cityValues(map)).toEqual([]);
+	const firstQuery = new URL(String(fetchMock.mock.calls[2][0]), 'http://localhost').searchParams;
+	expect(firstQuery.get('run')).toBe(referenceTime);
+	expect(firstQuery.get('time')).toBe(new Date(currentForecast).toISOString());
+	expect(firstQuery.getAll('point')).toEqual(['47.6000,-122.3300', '48.1200,-123.4300']);
+
+	await map.emitSourceData();
+	await vi.waitFor(() => expect(cityValues(map)).toEqual(['50°']));
+	await fireEvent.click(next);
+	expect(cityValues(map)).toEqual(['50°']);
+	await fireEvent.click(next);
+	expect(fetchMock.mock.calls[3][1]?.signal?.aborted).toBe(true);
+	expect(time()?.dateTime).toBe(new Date(currentForecast).toISOString());
+	expect(cityValues(map)).toEqual(['50°']);
+	await map.emitSourceData();
+	expect(time()?.dateTime).toBe(new Date(lastForecast).toISOString());
+	expect(cityValues(map)).toEqual([]);
+
+	finishMiddle(Response.json({ celsius: [99, 99] }));
+	await Promise.resolve();
+	expect(cityValues(map)).toEqual([]);
+	finishLast(Response.json({ celsius: [20, 0] }));
+	await vi.waitFor(() => expect(cityValues(map)).toEqual(['68°', '32°']));
+	expect(map.getLayer('temperature-city-names')).toBe(names);
+
+	// With both values cached, returning to these cities after panning needs no fetch.
+	map.startMove();
+	map.queryRenderedFeatures.mockReturnValue([place('Seattle', 2, [-122.33, 47.6])]);
+	await map.emitIdle();
+	expect(cityValues(map)).toEqual(['68°']);
+	map.startMove();
+	map.queryRenderedFeatures.mockReturnValue([
+		place('Seattle', 2, [-122.33, 47.6]),
+		place('Port Angeles', 15, [-123.43, 48.12])
+	]);
+	await map.emitIdle();
+	expect(cityValues(map)).toEqual(['68°', '32°']);
+	expect(fetchMock).toHaveBeenCalledTimes(5);
+
+	// The failed city can retry independently when we return to the first hour.
+	fetchMock.mockResolvedValueOnce(Response.json({ celsius: [null, null] }));
+	fetchMock.mockResolvedValueOnce(Response.json({ celsius: [5] }));
+	await fireEvent.click(previous);
+	await fireEvent.click(previous);
+	await map.emitSourceData();
+	expect(time()?.dateTime).toBe(new Date(currentForecast).toISOString());
+	await vi.waitFor(() => expect(cityValues(map)).toEqual(['50°', '41°']));
+	const revisitQuery = new URL(String(fetchMock.mock.calls.at(-1)?.[0]), 'http://localhost')
+		.searchParams;
+	expect(revisitQuery.getAll('point')).toEqual(['48.1200,-123.4300']);
+});
+
+it('requests every rendered city in batches and only fetches newly visible cities after a pan', async () => {
+	const fetchMock = mockMapFetch()
+		.mockResolvedValueOnce(temperatureMapResponse())
+		.mockResolvedValueOnce(capabilities(currentForecast))
+		.mockImplementation((url) => {
+			const points = new URL(String(url), 'http://localhost').searchParams.getAll('point');
+			return Promise.resolve(Response.json({ celsius: points.map(() => 0) }));
+		});
+	const { map } = renderMap({ precipitationSoon: false });
+	const visible = Array.from({ length: 15 }, (_, index) =>
+		place(`City ${index}`, index + 1, [-122, 47 + index * 0.1])
+	);
+	map.queryRenderedFeatures.mockReturnValue(visible);
+	await map.loadStyle();
+	await map.emitRender();
+	await map.emitIdle();
+	await map.emitSourceData();
+	await vi.waitFor(() => expect(cityValues(map)).toEqual(Array<string>(15).fill('32°')));
+	expect(map.queryRenderedFeatures).toHaveBeenCalledWith({ layers: ['temperature-city-names'] });
+	const requested = () =>
+		fetchMock.mock.calls
+			.slice(2)
+			.map(([url]) => new URL(String(url), 'http://localhost').searchParams.getAll('point'));
+	expect(requested().map((points) => points.length)).toEqual([12, 3]);
+	const nameLayer = map.getLayer('temperature-city-names');
+
+	map.startMove();
+	map.queryRenderedFeatures.mockReturnValue([
+		...visible.slice(1),
+		place('New city', 16, [-121, 49])
+	]);
+	await map.emitRender();
+	expect(requested()).toHaveLength(2);
+	expect(map.setFeatureState).toHaveBeenCalledWith(
+		{ source: 'temperature-city-values', id: '47.0000,-122.0000' },
+		{ hidden: true }
+	);
+	expect(cityValues(map)).toEqual(Array<string>(14).fill('32°'));
+
+	// A render can still have old collision results while the camera and tiles settle.
+	map.queryRenderedFeatures.mockReturnValue([...visible, place('Stale placement', 16, [-120, 49])]);
+	await map.emitRender();
+	expect(requested()).toHaveLength(2);
+	map.queryRenderedFeatures.mockReturnValue([
+		...visible.slice(1),
+		place('New city', 16, [-121, 49])
+	]);
+	await map.emitIdle();
+	await vi.waitFor(() => expect(cityValues(map)).toEqual(Array<string>(15).fill('32°')));
+	expect(requested()[2]).toEqual(['49.0000,-121.0000']);
+	expect(requested()).toHaveLength(3);
+	expect(map.getLayer('temperature-city-names')).toBe(nameLayer);
+});
+
+it('keeps cached temperatures visible when zooming changes a city’s tile coordinates', async () => {
+	let finishNewCity!: (response: Response) => void;
+	const newCityResponse = new Promise<Response>((resolve) => (finishNewCity = resolve));
+	const fetchMock = mockMapFetch()
+		.mockResolvedValueOnce(temperatureMapResponse())
+		.mockResolvedValueOnce(capabilities(currentForecast))
+		.mockResolvedValueOnce(Response.json({ celsius: [10] }))
+		.mockReturnValueOnce(newCityResponse);
+	const { map } = renderMap({ precipitationSoon: false });
+	const seattle = place('Seattle', 3, [-122.33001708984375, 47.60338525714934], 295469401);
+	const zoomedSeattle = place('Seattle', 3, [-122.33001708984375, 47.60384823184626], 295469401);
+
+	map.queryRenderedFeatures.mockReturnValue([seattle]);
+	await map.loadStyle();
+	await map.emitRender();
+	await map.emitIdle();
+	await map.emitSourceData();
+	await vi.waitFor(() => expect(cityValues(map)).toEqual(['50°']));
+
+	map.startMove();
+	map.queryRenderedFeatures.mockReturnValue([
+		zoomedSeattle,
+		place('Tacoma', 8, [-122.44, 47.25], 12)
+	]);
+	await map.emitRender();
+	expect(cityValues(map)).toEqual(['50°']);
+	expect(map.geojsonSources.get('temperature-city-values')?.data).toMatchObject({
+		features: [{ geometry: zoomedSeattle.geometry }]
+	});
+	expect(map.setFeatureState).not.toHaveBeenCalled();
+	await map.emitIdle();
+	const newQuery = new URL(String(fetchMock.mock.calls[3][0]), 'http://localhost').searchParams;
+	expect(newQuery.getAll('point')).toEqual(['47.2500,-122.4400']);
+	expect(cityValues(map)).toEqual(['50°']);
+
+	finishNewCity(Response.json({ celsius: [5] }));
+	await vi.waitFor(() => expect(cityValues(map)).toEqual(['50°', '41°']));
+
+	map.startMove();
+	map.queryRenderedFeatures.mockReturnValue([seattle]);
+	await map.emitRender();
+	await map.emitIdle();
+	expect(cityValues(map)).toEqual(['50°']);
+	expect(fetchMock).toHaveBeenCalledTimes(4);
+});
+
+it('drops queued temperature batches when the viewport starts moving', async () => {
+	let finishBatch!: (response: Response) => void;
+	const firstBatch = new Promise<Response>((resolve) => (finishBatch = resolve));
+	const fetchMock = mockMapFetch()
+		.mockResolvedValueOnce(temperatureMapResponse())
+		.mockResolvedValueOnce(capabilities(currentForecast))
+		.mockReturnValueOnce(firstBatch);
+	const { map } = renderMap({ precipitationSoon: false });
+	map.queryRenderedFeatures.mockReturnValue(
+		Array.from({ length: 13 }, (_, index) =>
+			place(`City ${index}`, index + 1, [-122, 47 + index * 0.1])
+		)
+	);
+	await map.loadStyle();
+	await map.emitRender();
+	await map.emitIdle();
+	expect(fetchMock).toHaveBeenCalledTimes(3);
+	const batchSignal = fetchMock.mock.calls[2][1]?.signal;
+
+	map.startMove();
+	await map.emitRender();
+	expect(batchSignal?.aborted).toBe(true);
+	finishBatch(Response.json({ celsius: Array<number>(12).fill(0) }));
+	await Promise.resolve();
+	expect(fetchMock).toHaveBeenCalledTimes(3);
 });
 
 it('cancels a pending GeoMet capabilities request when switching to Radar', async () => {

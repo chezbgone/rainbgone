@@ -8,6 +8,7 @@ import {
 	lastForecast,
 	mockMapFetch,
 	nextForecast,
+	referenceTime,
 	stalledResponse,
 	temperatureLayer,
 	temperatureMapResponse,
@@ -43,7 +44,8 @@ it('looks up GeoMet metadata and pins sorted, distinct forecasts within 24 hours
 		[currentForecast, nextForecast, lastForecast].map((time) => ({
 			time: Date.parse(time) / 1000,
 			kind: 'forecast',
-			tileUrl: timedTileUrl(time)
+			tileUrl: timedTileUrl(time),
+			modelRun: referenceTime
 		}))
 	);
 });

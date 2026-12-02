@@ -6,6 +6,13 @@
 	import MapControls from './MapControls.svelte';
 	import { loadRadarFrames, loadTemperatureFrames, type MapFrame } from './map-frames';
 	import { createRasterOverlay, type RasterOverlayConfig } from './raster-overlay';
+	import {
+		createTemperatureLabels,
+		createTemperatureValues,
+		watchTemperatureCities,
+		withTemperatureCities,
+		type TemperatureCity
+	} from './temperature-cities';
 
 	import temp_base_style from './temp_base_style.json';
 	import precip_base_style from './precip_base_style.json';
@@ -33,7 +40,7 @@
 			loadFrames: (signal: AbortSignal) => loadRadarFrames(RADAR_METADATA_URL, signal)
 		},
 		Temperature: {
-			style: temp_base_style as unknown as maplibregl.StyleSpecification,
+			style: withTemperatureCities(temp_base_style as unknown as maplibregl.StyleSpecification),
 			id: 'geomet-temperature',
 			maxzoom: 10,
 			beforeLayer: 'Ocean',
@@ -87,6 +94,45 @@
 
 	function attachWeatherLayers(map: maplibregl.Map) {
 		const raster = createRasterOverlay(map);
+		const temperatureValues = createTemperatureValues();
+		const showTemperatureCities = createTemperatureLabels(map);
+		let cities = $state.raw<TemperatureCity[]>([]);
+		let settledCities = $state.raw<TemperatureCity[]>();
+		let valuesRevision = $state(0);
+		const visibleTemperatureFrame = $derived(
+			displayed?.timeline.layer === 'Temperature' ? displayedFrame : undefined
+		);
+		const needsCities = $derived(mapLayer === 'Temperature' || !!visibleTemperatureFrame);
+
+		$effect(() => {
+			if (!needsCities) {
+				settledCities = undefined;
+				return;
+			}
+			return watchTemperatureCities(
+				map,
+				(visible) => (cities = visible),
+				(settled) => (settledCities = settled)
+			);
+		});
+
+		$effect(() => {
+			if (mapLayer !== 'Temperature' || !settledCities) return;
+			const frame = frameError ? visibleTemperatureFrame : selectedFrame;
+			if (!frame) return;
+			const request = new AbortController();
+			void temperatureValues.load(frame, settledCities, request.signal, () => {
+				if (frame === visibleTemperatureFrame && !request.signal.aborted) {
+					valuesRevision += 1;
+				}
+			});
+			return () => request.abort();
+		});
+
+		$effect(() => {
+			void valuesRevision;
+			showTemperatureCities(cities, visibleTemperatureFrame, temperatureValues.get);
+		});
 
 		$effect(() => {
 			const layer = mapLayer;

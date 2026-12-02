@@ -170,6 +170,7 @@
 			]
 		}
 	],
+	"glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
 	"bearing": 0,
 	"pitch": 0,
 	"center": [0, 0],
