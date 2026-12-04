@@ -56,7 +56,7 @@
 	<section aria-label="Weather advisories" class="mx-auto mt-4 grid max-w-xl gap-2 px-4">
 		{#each activeAlerts as alert (alert)}
 			{@const href = officialAlertUrl(alert.uri)}
-			<details class="group rounded-lg border border-red-300 bg-red-50 text-red-950">
+			<details class="group rounded border border-red-300 bg-red-50 text-red-950">
 				<summary
 					class="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-[inherit] px-3 py-2 hover:bg-red-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-red-800 [&::-webkit-details-marker]:hidden"
 				>
@@ -94,7 +94,7 @@
 							rel="noopener noreferrer"
 							class="w-fit rounded-sm font-bold underline underline-offset-2 hover:text-red-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-800"
 						>
-							View official alert <span aria-hidden="true">↗</span>
+							View official alert
 						</a>
 					{/if}
 				</div>
