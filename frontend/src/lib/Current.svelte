@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import Measurement from '$lib/common/Measurement.svelte';
 	import WindDirection from '$lib/common/WindDirection.svelte';
 	import type { Forecast } from './Forecast/types';
@@ -6,9 +7,10 @@
 	interface Props {
 		currently: Forecast['currently'];
 		daily: Forecast['daily'];
+		advisories?: Snippet;
 	}
 
-	let { currently, daily }: Props = $props();
+	let { currently, daily, advisories }: Props = $props();
 
 	// Pirate Weather can return 'thunderstorm', which we don't have an icon for yet.
 	const currentIcon = $derived(currently.icon === 'thunderstorm' ? 'rain' : currently.icon);
@@ -35,6 +37,8 @@
 		{Math.round(currently.pressure)} mb
 	</Measurement>
 </div>
+
+{@render advisories?.()}
 
 <div class="mt-4 px-4 text-center">
 	<div class="inline-flex items-center gap-2 sm:gap-4">

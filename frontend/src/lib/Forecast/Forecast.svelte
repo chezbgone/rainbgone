@@ -6,13 +6,15 @@
 	import type { Forecast } from './types';
 	import { classifyWeather, Weather } from '$lib/common/weather';
 	import Minutely from '$lib/Minutely.svelte';
+	import WeatherAdvisories from './WeatherAdvisories.svelte';
 
 	interface Props {
 		location: { lat: number; lng: number };
 		forecast: Forecast;
+		loadedAt: number;
 	}
 
-	let { forecast, location }: Props = $props();
+	let { forecast, location, loadedAt }: Props = $props();
 
 	const precipitationSoon = $derived.by(() => {
 		if (!forecast?.hourly?.data) return false;
@@ -30,7 +32,11 @@
 	});
 </script>
 
-<Current currently={forecast.currently} daily={forecast.daily} />
+<Current currently={forecast.currently} daily={forecast.daily}>
+	{#snippet advisories()}
+		<WeatherAdvisories alerts={forecast.alerts} timezone={forecast.timezone} {loadedAt} />
+	{/snippet}
+</Current>
 <Minutely minutely={forecast.minutely} />
 <Hourly hourly={forecast.hourly} timezone={forecast.timezone} />
 <LazyMap {location} {precipitationSoon} timezone={forecast.timezone} />

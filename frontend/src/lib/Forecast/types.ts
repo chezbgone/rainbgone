@@ -1,13 +1,15 @@
+export interface WeatherAlert {
+	title: string;
+	regions: string[];
+	severity: string;
+	time: number;
+	expires: number;
+	description: string;
+	uri: string;
+}
+
 export interface Forecast {
-	alerts: {
-		title: string;
-		regions: string[];
-		severity: string;
-		time: number;
-		expires: number;
-		description: string;
-		uri: string;
-	}[];
+	alerts?: WeatherAlert[];
 	latitude: number;
 	longitude: number;
 	timezone: string;

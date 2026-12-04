@@ -7,6 +7,7 @@ export const load = (async ({ fetch, params }) => {
 
 	return {
 		forecast,
+		loadedAt: Date.now(),
 		formattedAddress,
 		location: { lat: Number(lat), lng: Number(lng) }
 	};
