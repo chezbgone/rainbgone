@@ -60,16 +60,18 @@ The main forecast page is `frontend/src/routes/[lat=number],[lng=number]/+page.s
 5. `ForecastHandler` starts the Pirate Weather forecast and Nominatim reverse geocode concurrently. The best-effort Time Machine backfill runs after the forecast provides the location's timezone.
 6. Before caching a successful Pirate Weather response, the backend checks the timezone, current conditions, block summaries, timestamps, and data used to draw the forecast. Hourly and daily series must contain entries. The minute series may be empty. Optional measurements such as wind speed, visibility, and humidity may be absent or null. The overview and detail readouts show `N/A` for unavailable values. Upstream HTTP errors or malformed payloads return a generic `502` and are retried on the next request.
 7. The reverse geocode result is added as `formatted_address`. If reverse geocoding fails or returns no address, the forecast is still served with latitude and longitude as the label.
-8. An `hourlyFromMidnight` field is added: a flat hourly series anchored at today's local midnight. The regular forecast's hourly series starts at the *current hour*, so today's already-elapsed hours are prepended from the Time Machine response (which returns the full local day). The seam is a plain timestamp threshold — Time Machine hours earlier than the forecast's first (current) hour, then all regular forecast hours — so only today's past morning comes from the GFS-only Time Machine; everything the standard multi-model forecast covers is kept from it. The original `hourly` series is left untouched (the radar trigger and the "next 24h" strip depend on it starting at now). The Time Machine call is best-effort — on failure the series simply starts at the current hour. Per-day timelines are *not* sliced by fixed-size index arithmetic (see Details Page Flow) because a best-effort backfill can leave `hourlyFromMidnight` short or starting later than midnight, which would desync `i*24` boundaries from actual local days.
+8. The backend builds `hourlyFromMidnight` by prepending the contiguous run of Time Machine hours immediately before the regular forecast. It walks backward from the first forecast timestamp in 3,600-second steps, stopping at the first gap. This keeps chart positions and the scrubber aligned across missing hours and daylight-saving changes. If the preceding hour is unavailable, the timeline starts at the current forecast hour. The original `hourly` series stays intact for radar selection and the next 24 hours strip.
 9. The merged JSON response is returned to the frontend.
 
 The backend rejects Pirate Weather responses over 4 MiB before parsing or caching. An oversized forecast returns 502. Oversized Time Machine data is skipped.
 
-Forecast and Time Machine responses are cached in memory by latitude and longitude for one minute. If a Time Machine response includes malformed hours, the backend uses the valid hours and retries the provider on the next request.
+Both responses are cached for one minute by coordinates. The Time Machine key also includes the requested local midnight as a Unix timestamp so yesterday’s history cannot be reused after midnight. Malformed historical rows are skipped and the response is left uncached for retry.
+
+The overview and details loaders return a load timestamp. When the tab becomes visible, the layout reloads the active forecast page if its data is at least one minute old. Repeated visibility changes share an in-flight refresh. Other pages and pending navigations skip the refresh. If coordinates stay the same, the map keeps its camera and remains mounted.
 
 The forecast response also carries the provider's `timezone` string. The frontend formats every displayed time and computes local date keys against this zone (`frontend/src/lib/common/time.ts`, via `Intl.DateTimeFormat({ timeZone })`), not the browser's, so displayed clock times and day boundaries reflect the forecast location.
 
-The overview shows the forecast's Pirate Weather alerts between the current measurements and temperature. Opening a headline reveals the provider's description and an official link when available. Expiration is checked against the overview load time and updated while the page is open. Pirate Weather uses `-999` for alerts without a known expiration.
+The overview shows the forecast's Pirate Weather alerts between the current measurements and temperature. Opening a headline reveals the provider's description and an official link when available. Expiration is checked at load, at the next expiration, and immediately on return to a visible tab in case the browser suspended timers. The overview refresh also picks up new and changed alerts. Pirate Weather uses `-999` for alerts without a known expiration.
 
 Both the main page's daily rows and the details loader use `frontend/src/lib/common/hourly.ts` to select entries by local calendar date and append a closing hourly tick. This keeps rows aligned when morning backfill is missing and on 23- or 25-hour daylight-saving days.
 
@@ -131,7 +133,7 @@ All caches use `server/cache.go`.
 | Cache | Key | TTL |
 | --- | --- | --- |
 | Forecast | `lat,lng` | 1 minute |
-| Time Machine | `lat,lng` | 1 minute |
+| Time Machine | `lat,lng,localMidnightUnix` | 1 minute |
 | Reverse geocode | `lat,lng` | 24 hours |
 | Temperature city samples | city coordinates, model run, forecast hour | 24 hours |
 

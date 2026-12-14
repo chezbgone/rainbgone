@@ -70,3 +70,17 @@ it('removes an expired advisory while the page is open and hides the empty secti
 	await rerender({ alerts: [] });
 	expect(section()).toBeNull();
 });
+
+it('rechecks expiration on return even if the browser suspended the timer', async () => {
+	vi.useFakeTimers();
+	vi.setSystemTime(loadedAt);
+	const { queryByText } = render(WeatherAdvisories, {
+		timezone,
+		loadedAt,
+		alerts: [{ ...warning, expires: now + 1 }]
+	});
+	vi.setSystemTime(loadedAt + 1000);
+	expect(queryByText(warning.title)).toBeTruthy();
+	await fireEvent(document, new Event('visibilitychange'));
+	expect(queryByText(warning.title)).toBeNull();
+});

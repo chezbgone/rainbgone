@@ -31,6 +31,8 @@ it.each(['Seattle', undefined])(
 			['/api/forecast?lat=47.6062&lng=-122.3321'],
 			['/api/forecast?lat=47.6062&lng=-122.3321']
 		]);
+		expect(overview.loadedAt).toEqual(expect.any(Number));
+		expect(details.loadedAt).toEqual(expect.any(Number));
 		expect(overview.formattedAddress).toBe(address);
 		expect(details.formattedAddress).toBe(address);
 		expect(overview.location).toEqual({ lat: 47.6062, lng: -122.3321 });

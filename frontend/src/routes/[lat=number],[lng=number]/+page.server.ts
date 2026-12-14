@@ -3,11 +3,11 @@ import { loadForecast } from '$lib/Forecast/load-forecast.server';
 
 export const load = (async ({ fetch, params }) => {
 	const { lat, lng } = params;
-	const { forecast, formattedAddress } = await loadForecast(fetch, lat, lng);
+	const { forecast, formattedAddress, loadedAt } = await loadForecast(fetch, lat, lng);
 
 	return {
 		forecast,
-		loadedAt: Date.now(),
+		loadedAt,
 		formattedAddress,
 		location: { lat: Number(lat), lng: Number(lng) }
 	};

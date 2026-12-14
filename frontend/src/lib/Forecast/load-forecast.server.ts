@@ -16,5 +16,5 @@ export async function loadForecast(fetch: typeof globalThis.fetch, lat: string, 
 	} catch {
 		error(502, 'Error fetching weather data');
 	}
-	return { forecast, formattedAddress: formatted_address };
+	return { forecast, formattedAddress: formatted_address, loadedAt: Date.now() };
 }

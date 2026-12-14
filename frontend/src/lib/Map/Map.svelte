@@ -27,6 +27,8 @@
 	}
 
 	let { location, precipitationSoon, timezone }: Props = $props();
+	const lat = $derived(location.lat);
+	const lng = $derived(location.lng);
 
 	// LibreWXR base URL; override PUBLIC_LIBREWXR_BASE_URL to point at a self-hosted instance.
 	const LIBREWXR_BASE_URL = env.PUBLIC_LIBREWXR_BASE_URL ?? 'https://api.librewxr.net';
@@ -232,7 +234,7 @@
 			<!-- The map takes the space below the controls. MapLibre owns the inner element's
 			     positioning. The focusable wrapper enables wheel and touch interaction on click. -->
 			<div
-				{@attach theMap(location.lat, location.lng)}
+				{@attach theMap(lat, lng)}
 				class="pointer-events-none h-full w-full group-focus-within:pointer-events-auto"
 			></div>
 		</div>

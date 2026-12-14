@@ -38,8 +38,17 @@
 				timeout = setTimeout(updateClock, Math.min(next - now, MAX_TIMEOUT_MS));
 			}
 		};
+		const onVisibilityChange = () => {
+			if (document.visibilityState !== 'visible') return;
+			clearTimeout(timeout);
+			updateClock();
+		};
 		updateClock();
-		return () => clearTimeout(timeout);
+		document.addEventListener('visibilitychange', onVisibilityChange);
+		return () => {
+			document.removeEventListener('visibilitychange', onVisibilityChange);
+			clearTimeout(timeout);
+		};
 	});
 
 	function officialAlertUrl(uri: WeatherAlert['uri']) {

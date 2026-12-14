@@ -13,7 +13,7 @@ export const load = (async ({ fetch, params }) => {
 		error(404, 'Forecast day not found');
 	}
 
-	const { forecast, formattedAddress } = await loadForecast(fetch, lat, lng);
+	const { forecast, formattedAddress, loadedAt } = await loadForecast(fetch, lat, lng);
 	const days = forecast.daily.data;
 	const dayIndex = days.findIndex((day) => formatDateKey(day.time, forecast.timezone) === date);
 
@@ -37,6 +37,7 @@ export const load = (async ({ fetch, params }) => {
 		lng: Number(lng),
 		date,
 		timezone: forecast.timezone,
+		loadedAt,
 		formattedAddress,
 		day,
 		hourly,

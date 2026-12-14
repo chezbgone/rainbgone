@@ -346,3 +346,65 @@ func TestOversizedHistoryIsIgnored(t *testing.T) {
 		t.Error("expected forecast without oversized backfill")
 	}
 }
+
+func TestTimeMachineCacheByLocalMidnight(t *testing.T) {
+	calls := 0
+	setupForecastTest(t, forecastProviders{
+		timeMachine: func() (*http.Response, error) {
+			calls++
+			return testResponse(http.StatusOK, testForecast), nil
+		},
+	})
+	for _, midnight := range []int64{1794297600, 1794297600, 1794384000} {
+		if _, err := getTimeMachine(47, -122, midnight); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("expected one request per midnight, got %d", calls)
+	}
+}
+
+func TestForecastUsesContiguousHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		minuteOffsets []int
+		wantHours     int
+	}{
+		{"internal gap", []int{-240, -120, -60, 0, 60}, 3},
+		{"gap at forecast", []int{-180, -120, 0}, 1},
+		{"off the hour", []int{-90}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const cutoff = 1794351600
+			var rows []string
+			for _, offset := range tc.minuteOffsets {
+				ts := cutoff + offset*60
+				rows = append(rows, fmt.Sprintf(`{"time":%d,"temperature":45,"precipIntensity":0,"precipType":"none","cloudCover":0}`, ts))
+			}
+			request := setupForecastTest(t, forecastProviders{
+				timeMachine: func() (*http.Response, error) {
+					return testResponse(http.StatusOK, `{"hourly":{"data":[`+strings.Join(rows, ",")+`]}}`), nil
+				},
+			})
+			w := request()
+			var result struct {
+				Hours []struct {
+					Time        int64
+					Temperature int
+				} `json:"hourlyFromMidnight"`
+			}
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Hours) != tc.wantHours {
+				t.Fatalf("unexpected merged forecast: %s", w.Body.String())
+			}
+			for i, h := range result.Hours {
+				if h.Time != int64(cutoff-(tc.wantHours-1-i)*3600) {
+					t.Fatalf("unexpected timestamps: %v", result.Hours)
+				}
+			}
+			if result.Hours[tc.wantHours-1].Temperature != 50 {
+				t.Fatal("history replaced current forecast")
+			}
+		})
+	}
+}

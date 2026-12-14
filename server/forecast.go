@@ -68,7 +68,7 @@ func getForecast(lat, lon float64) ([]byte, error) {
 // response in testing, vs. 5/6 for a raw `time.Now()`. See ForecastHandler for how `ts`
 // is derived from the location's timezone.
 func getTimeMachine(lat, lon float64, ts int64) ([]any, error) {
-	cacheKey := fmt.Sprintf("%f,%f", lat, lon)
+	cacheKey := fmt.Sprintf("%f,%f,%d", lat, lon, ts)
 	if cached, found := timeMachineCache.Get(cacheKey); found {
 		return historicalHours(cached)
 	}
@@ -146,16 +146,21 @@ func mergeHourlyFromMidnight(forecastMap map[string]any, history []any) []any {
 		return forecast
 	}
 	cutoff := forecast[0].(map[string]any)["time"].(float64)
-	result := make([]any, 0, len(history)+len(forecast))
-	for _, hour := range history {
-		if hour.(map[string]any)["time"].(float64) < cutoff {
-			result = append(result, hour)
-		}
+	// Each chart slot represents one elapsed hour, including across DST changes.
+	// Walk back from the seam so a missing hour never compresses the timeline.
+	end := len(history)
+	for end > 0 && history[end-1].(map[string]any)["time"].(float64) >= cutoff {
+		end--
 	}
-	if len(result) == 0 {
-		log.Print("time machine returned no hours before the forecast cutoff, today's hourly will start at the current hour")
+	start := end
+	for start > 0 && history[start-1].(map[string]any)["time"].(float64) == cutoff-3600 {
+		start--
+		cutoff -= 3600
 	}
-	return append(result, forecast...)
+	if start == end {
+		return forecast
+	}
+	return append(history[start:end:end], forecast...)
 }
 
 type forecastResult struct {

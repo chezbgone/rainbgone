@@ -603,3 +603,9 @@ it('returns to the radar timeline after a temperature tile failure and lets user
 	expect(time()?.dateTime).toBe(new Date(currentForecast).toISOString());
 	expect(view.queryByText('Temperature unavailable')).toBeNull();
 });
+
+it('keeps the map mounted when a forecast refresh returns the same coordinates', async () => {
+	const { view, map } = renderMap({});
+	await view.rerender({ location: { ...defaultProps.location } });
+	expect(map.remove).not.toHaveBeenCalled();
+});
