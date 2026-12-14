@@ -1,6 +1,10 @@
 package server
 
-import "github.com/joho/godotenv"
+import (
+	"strings"
+
+	"github.com/joho/godotenv"
+)
 
 type config struct {
 	pirateWeatherKey string
@@ -14,7 +18,9 @@ func loadConfig() config {
 		panic(err)
 	}
 
-	return config{
-		pirateWeatherKey: env["PIRATE_WEATHER_KEY"],
+	key := strings.TrimSpace(env["PIRATE_WEATHER_KEY"])
+	if key == "" {
+		panic("PIRATE_WEATHER_KEY is required")
 	}
+	return config{pirateWeatherKey: key}
 }

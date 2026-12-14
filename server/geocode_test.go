@@ -19,6 +19,7 @@ func TestGeocodeHandler(t *testing.T) {
 	}{
 		{"match", 200, "[" + testLocation + "]", 200},
 		{"no match", 200, "[]", 404},
+		{"oversized", 200, "[" + testLocation + "]" + strings.Repeat(" ", maxGeocodeBytes), 502},
 		{"provider error", 503, "[]", 502},
 		{"malformed", 200, "private details", 502},
 		{"null", 200, "null", 502},

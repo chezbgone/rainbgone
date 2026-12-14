@@ -27,11 +27,11 @@ Current backend routes are registered in `server/server.go`:
 | `/temperature-map` | `temperatureMapHandler` | Return the GeoMet temperature tile URL template as JSON (`tileUrl`). |
 | `/temperature-map/labels` | `temperatureLabelsHandler` | Return GeoMet city temperatures in Celsius for a particular model run and forecast hour. |
 
-The backend uses the standard library `net/http` package. There is no separate router framework.
+The backend uses the standard library `net/http` package. All four routes accept GET and HEAD and return 405 for other methods. The server allows 5 seconds for request headers, 10 seconds for the entire request read, 30 seconds for writes including handler time, and 60 seconds between requests on an idle connection.
 
 ## Configuration
 
-`server/config.go` loads `.env` with `godotenv.Read()` when `server.Start()` runs. Importing the package for tests does not read configuration. Startup still requires the same `.env` file.
+`server/config.go` loads `.env` with `godotenv.Read()` when `server.Start()` runs. Importing the package for tests does not read configuration. Startup fails if the file is unreadable or if `PIRATE_WEATHER_KEY` is missing or blank after trimming whitespace.
 
 Current backend config fields:
 
@@ -56,12 +56,14 @@ The main forecast page is `frontend/src/routes/[lat=number],[lng=number]/+page.s
 1. The page receives `lat` and `lng` route params.
 2. The SvelteKit server load uses `frontend/src/lib/Forecast/load-forecast.server.ts` to fetch `/api/forecast?lat=...&lng=...` and pass the address to the layout as `formattedAddress`.
 3. `frontend/src/hooks.server.ts` proxies `/api/forecast` to the Go backend `/forecast`.
-4. `ForecastHandler` parses `lat` and `lng`.
+4. `ForecastHandler` requires finite `lat` and `lng` values within inclusive ranges of −90 to 90 and −180 to 180 respectively. Invalid coordinates return 400 before any provider calls.
 5. `ForecastHandler` starts the Pirate Weather forecast and Nominatim reverse geocode concurrently. The best-effort Time Machine backfill runs after the forecast provides the location's timezone.
 6. Before caching a successful Pirate Weather response, the backend checks the timezone, current conditions, block summaries, timestamps, and data used to draw the forecast. Hourly and daily series must contain entries. The minute series may be empty. Optional measurements such as wind speed, visibility, and humidity may be absent or null. The overview and detail readouts show `N/A` for unavailable values. Upstream HTTP errors or malformed payloads return a generic `502` and are retried on the next request.
 7. The reverse geocode result is added as `formatted_address`. If reverse geocoding fails or returns no address, the forecast is still served with latitude and longitude as the label.
 8. An `hourlyFromMidnight` field is added: a flat hourly series anchored at today's local midnight. The regular forecast's hourly series starts at the *current hour*, so today's already-elapsed hours are prepended from the Time Machine response (which returns the full local day). The seam is a plain timestamp threshold — Time Machine hours earlier than the forecast's first (current) hour, then all regular forecast hours — so only today's past morning comes from the GFS-only Time Machine; everything the standard multi-model forecast covers is kept from it. The original `hourly` series is left untouched (the radar trigger and the "next 24h" strip depend on it starting at now). The Time Machine call is best-effort — on failure the series simply starts at the current hour. Per-day timelines are *not* sliced by fixed-size index arithmetic (see Details Page Flow) because a best-effort backfill can leave `hourlyFromMidnight` short or starting later than midnight, which would desync `i*24` boundaries from actual local days.
 9. The merged JSON response is returned to the frontend.
+
+The backend rejects Pirate Weather responses over 4 MiB before parsing or caching. An oversized forecast returns 502. Oversized Time Machine data is skipped.
 
 Forecast and Time Machine responses are cached in memory by latitude and longitude for one minute. If a Time Machine response includes malformed hours, the backend uses the valid hours and retries the provider on the next request.
 
@@ -80,6 +82,8 @@ Address routes are handled by `frontend/src/routes/[address]/+page.server.ts`.
 3. `frontend/src/hooks.server.ts` proxies `/api/geocode` to the Go backend `/geocode`.
 4. `GeocodeHandler` calls Nominatim search and returns the first result.
 5. The frontend redirects to `/{lat},{lng}` with HTTP 303. A blank address returns 400, an empty result list returns 404, and a provider failure or invalid response returns 502. The address route shows search guidance in the shared layout on failure.
+
+The backend rejects Nominatim responses over 256 KiB before parsing or caching. Oversized searches return 502 and oversized reverse lookups use the coordinate fallback.
 
 Reverse geocoding happens inside the forecast route so coordinate-based pages can still show a formatted location. It is best-effort: outages, locations without a result, and empty addresses fall back to a coordinate label without blocking weather data. Reverse geocode responses are cached in memory by latitude and longitude for 24 hours.
 
@@ -131,7 +135,7 @@ All caches use `server/cache.go`.
 | Reverse geocode | `lat,lng` | 24 hours |
 | Temperature city samples | city coordinates, model run, forecast hour | 24 hours |
 
-Caches default to a 256-entry limit. The temperature sample cache allows up to 2,048 entries. Each cache is also capped at 16 MiB of keys and response bodies. Reads remove expired entries; writes prune expired entries and evict the earliest-expiring entries until both limits fit. Oversized responses are served without caching. Memory remains bounded even when expired locations are never requested again. The cache is in memory only. It is not shared across processes or persisted across restarts.
+Caches default to a 256-entry limit. The temperature sample cache allows up to 2,048 entries. Each cache is also capped at 16 MiB of keys and response bodies. Reads remove expired entries; writes prune expired entries and evict the earliest-expiring entries until both limits fit. Entries exceeding the cache budget are skipped. Provider response limits apply before caching. Memory remains bounded even when expired locations are never requested again. The cache is in memory only. It is not shared across processes or persisted across restarts.
 
 ## Tests
 

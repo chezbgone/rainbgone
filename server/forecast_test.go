@@ -147,6 +147,7 @@ func TestForecastRetriesAfterInvalidProviderResponse(t *testing.T) {
 		{"rate limited", http.StatusTooManyRequests, `{"message":"Forbidden"}`},
 		{"unavailable", http.StatusServiceUnavailable, `{"message":"Forbidden"}`},
 		{"invalid JSON", http.StatusOK, "not JSON"},
+		{"oversized", http.StatusOK, testForecast + strings.Repeat(" ", maxForecastBytes)},
 		{"null", http.StatusOK, "null"},
 		{"array", http.StatusOK, "[]"},
 		{"error object", http.StatusOK, `{"message":"Forbidden"}`},
@@ -243,6 +244,7 @@ func TestForecastAddress(t *testing.T) {
 		wantAddress string
 	}{
 		{"success", http.StatusOK, testLocation, nil, "Test location"},
+		{"oversized", http.StatusOK, testLocation + strings.Repeat(" ", maxGeocodeBytes), nil, coordinates},
 		{"no result", http.StatusOK, `{"error":"Unable to geocode"}`, nil, coordinates},
 		{"provider error", http.StatusServiceUnavailable, "Unavailable", nil, coordinates},
 		{"network failure", 0, "", errors.New("synthetic geocoding outage"), coordinates},
@@ -297,5 +299,50 @@ func TestPartialHistoryIsBestEffortAndRetried(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("expected one retry then a cache hit, got %d requests", calls)
+	}
+}
+
+func TestForecastCoordinates(t *testing.T) {
+	for _, query := range []string{
+		"lat=NaN&lng=0", "lat=0&lng=NaN",
+		"lat=Inf&lng=0", "lat=0&lng=-Inf",
+		"lat=90.001&lng=0", "lat=-90.001&lng=0",
+		"lat=0&lng=180.001", "lat=0&lng=-180.001",
+		"lat=abc&lng=0", "lat=0",
+	} {
+		t.Run(query, func(t *testing.T) {
+			unexpected := func() (*http.Response, error) {
+				t.Error("invalid coordinates reached provider")
+				return testResponse(http.StatusOK, testForecast), nil
+			}
+			setupForecastTest(t, forecastProviders{forecast: unexpected, reverseGeocode: unexpected, timeMachine: unexpected})
+			w := httptest.NewRecorder()
+			NewMux().ServeHTTP(w, httptest.NewRequest("GET", "/forecast?"+query, nil))
+			if w.Code != http.StatusBadRequest {
+				t.Errorf("got %d, want 400", w.Code)
+			}
+		})
+	}
+	for _, query := range []string{"lat=90&lng=-180", "lat=-90&lng=180"} {
+		t.Run(query, func(t *testing.T) {
+			setupForecastTest(t, forecastProviders{})
+			w := httptest.NewRecorder()
+			NewMux().ServeHTTP(w, httptest.NewRequest("GET", "/forecast?"+query, nil))
+			if w.Code != http.StatusOK {
+				t.Errorf("got %d, want 200", w.Code)
+			}
+		})
+	}
+}
+
+func TestOversizedHistoryIsIgnored(t *testing.T) {
+	const history = `{"hourly":{"data":[{"time":1794348000,"temperature":45,"precipIntensity":0,"precipType":"none","cloudCover":0}]}}`
+	request := setupForecastTest(t, forecastProviders{timeMachine: func() (*http.Response, error) {
+		return testResponse(http.StatusOK, history+strings.Repeat(" ", maxForecastBytes)), nil
+	}})
+	w := request()
+	var result struct{ HourlyFromMidnight []any }
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.HourlyFromMidnight) != 1 {
+		t.Error("expected forecast without oversized backfill")
 	}
 }

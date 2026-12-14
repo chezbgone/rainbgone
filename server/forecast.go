@@ -4,11 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
-	"strconv"
 	"time"
 )
 
@@ -44,7 +42,7 @@ func getForecast(lat, lon float64) ([]byte, error) {
 		return nil, fmt.Errorf("weather provider returned status %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readProviderBody(resp.Body, maxForecastBytes)
 	if err != nil {
 		return nil, fmt.Errorf("error reading weather data: %w", err)
 	}
@@ -91,7 +89,7 @@ func getTimeMachine(lat, lon float64, ts int64) ([]any, error) {
 		return nil, fmt.Errorf("time machine returned status %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readProviderBody(resp.Body, maxForecastBytes)
 	if err != nil {
 		return nil, fmt.Errorf("error reading time machine data: %w", err)
 	}
@@ -173,14 +171,9 @@ type reverseGeocodeResult struct {
 func ForecastHandler(w http.ResponseWriter, r *http.Request) {
 	params := r.URL.Query()
 
-	lat, err := strconv.ParseFloat(params.Get("lat"), 64)
+	lat, lng, err := parseCoordinates(params.Get("lat"), params.Get("lng"))
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Invalid latitude: %v", err), http.StatusBadRequest)
-		return
-	}
-	lng, err := strconv.ParseFloat(params.Get("lng"), 64)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Invalid longitude: %v", err), http.StatusBadRequest)
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 

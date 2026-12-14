@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -58,6 +57,18 @@ type NominatimReverseResult struct {
 	DisplayName string `json:"display_name"`
 }
 
+func parseCoordinates(latitude, longitude string) (float64, float64, error) {
+	lat, err := strconv.ParseFloat(latitude, 64)
+	if err != nil || math.IsNaN(lat) || math.Abs(lat) > 90 {
+		return 0, 0, errors.New("Invalid latitude")
+	}
+	lng, err := strconv.ParseFloat(longitude, 64)
+	if err != nil || math.IsNaN(lng) || math.Abs(lng) > 180 {
+		return 0, 0, errors.New("Invalid longitude")
+	}
+	return lat, lng, nil
+}
+
 func geocode(address string) (*GeocodeResult, error) {
 	baseURL := "https://nominatim.openstreetmap.org/search"
 	params := url.Values{}
@@ -82,7 +93,7 @@ func geocode(address string) (*GeocodeResult, error) {
 		return nil, fmt.Errorf("geocoding returned HTTP %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readProviderBody(resp.Body, maxGeocodeBytes)
 	if err != nil {
 		return nil, fmt.Errorf("error reading geocoding response: %w", err)
 	}
@@ -101,17 +112,9 @@ func geocode(address string) (*GeocodeResult, error) {
 	}
 
 	nomResult := nominatimResults[0]
-	lat, err := strconv.ParseFloat(nomResult.Lat, 64)
+	lat, lng, err := parseCoordinates(nomResult.Lat, nomResult.Lon)
 	if err != nil {
-		return nil, fmt.Errorf("error parsing lat: %w", err)
-	}
-	lng, err := strconv.ParseFloat(nomResult.Lon, 64)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing lon: %w", err)
-	}
-
-	if math.IsNaN(lat) || math.IsNaN(lng) || math.Abs(lat) > 90 || math.Abs(lng) > 180 {
-		return nil, errors.New("invalid geocoding coordinates")
+		return nil, err
 	}
 
 	return &GeocodeResult{
@@ -150,7 +153,7 @@ func reverseGeocode(lat, lng float64) (*GeocodeResult, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readProviderBody(resp.Body, maxGeocodeBytes)
 	if err != nil {
 		return nil, fmt.Errorf("error reading reverse geocoding response: %w", err)
 	}
