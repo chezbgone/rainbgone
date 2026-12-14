@@ -32,6 +32,8 @@
 	<form onsubmit={onSubmit} class="w-full sm:w-2/5">
 		<input
 			type="text"
+			aria-label="Search for a location"
+			placeholder="City, postal code or address"
 			class="w-full rounded-full bg-white px-4 text-center text-lg focus:outline-none"
 			bind:value={address}
 		/>

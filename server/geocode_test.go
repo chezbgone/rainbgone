@@ -1,0 +1,58 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestGeocodeHandler(t *testing.T) {
+	oldClient := geocodeHTTPClient
+	t.Cleanup(func() { geocodeHTTPClient = oldClient })
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   int
+	}{
+		{"match", 200, "[" + testLocation + "]", 200},
+		{"no match", 200, "[]", 404},
+		{"provider error", 503, "[]", 502},
+		{"malformed", 200, "private details", 502},
+		{"null", 200, "null", 502},
+		{"invalid coordinates", 200, `[{"lat":"NaN","lon":"0"}]`, 502},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			geocodeHTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return testResponse(tc.status, tc.body), nil
+			})}
+			w := httptest.NewRecorder()
+			NewMux().ServeHTTP(w, httptest.NewRequest("GET", "/geocode?address=Seattle", nil))
+			if w.Code != tc.want || strings.Contains(w.Body.String(), "private details") {
+				t.Fatalf("got %d %s, want %d", w.Code, w.Body, tc.want)
+			}
+			if tc.want == 200 {
+				var result GeocodeResult
+				if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Geometry.Location != (Location{Lat: 47, Lng: -122}) {
+					t.Fatalf("unexpected result %s", w.Body)
+				}
+			}
+		})
+	}
+}
+
+func TestGeocodeBlankAddress(t *testing.T) {
+	oldClient := geocodeHTTPClient
+	t.Cleanup(func() { geocodeHTTPClient = oldClient })
+	geocodeHTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("blank address reached provider")
+		return nil, nil
+	})}
+	w := httptest.NewRecorder()
+	NewMux().ServeHTTP(w, httptest.NewRequest("GET", "/geocode?address=+", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("got %d, want 400", w.Code)
+	}
+}

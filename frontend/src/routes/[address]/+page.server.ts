@@ -1,20 +1,23 @@
+import { error, redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-import { redirect } from '@sveltejs/kit';
+
+const unavailable = 'Location search is unavailable. Please try again later.';
 
 export const load = (async ({ fetch, params }) => {
-	const address = params.address;
-	const geocode = await fetch(
-		'/api/geocode?' +
-			new URLSearchParams({
-				address: address
-			})
-	);
-	if (!geocode.ok) {
-		return { forecast: null };
+	const query = new URLSearchParams({ address: params.address });
+	const response = await fetch(`/api/geocode?${query}`).catch(() => error(502, unavailable));
+	if (response.status === 404) {
+		error(404, 'Location not found. Check the spelling or add a state or country.');
 	}
-	const geocodeJson = await geocode.json();
-	const lat = geocodeJson.geometry.location.lat;
-	const lng = geocodeJson.geometry.location.lng;
+	if (response.status === 400) {
+		error(400, 'Enter a city, postal code or address.');
+	}
+	if (!response.ok) error(502, unavailable);
 
+	const result = await response.json().catch(() => error(502, unavailable));
+	const { lat, lng } = result?.geometry?.location ?? {};
+	if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+		error(502, unavailable);
+	}
 	redirect(303, `/${lat},${lng}`);
 }) satisfies PageServerLoad;

@@ -79,7 +79,7 @@ Address routes are handled by `frontend/src/routes/[address]/+page.server.ts`.
 2. The SvelteKit server load fetches `/api/geocode?address=...`.
 3. `frontend/src/hooks.server.ts` proxies `/api/geocode` to the Go backend `/geocode`.
 4. `GeocodeHandler` calls Nominatim search and returns the first result.
-5. The frontend redirects to `/{lat},{lng}`.
+5. The frontend redirects to `/{lat},{lng}` with HTTP 303. A blank address returns 400, an empty result list returns 404, and a provider failure or invalid response returns 502. The address route shows search guidance in the shared layout on failure.
 
 Reverse geocoding happens inside the forecast route so coordinate-based pages can still show a formatted location. It is best-effort: outages, locations without a result, and empty addresses fall back to a coordinate label without blocking weather data. Reverse geocode responses are cached in memory by latitude and longitude for 24 hours.
 
@@ -146,6 +146,7 @@ Weather provider URLs contain an API key. Network failures are converted to safe
 | Route | File | Purpose |
 | --- | --- | --- |
 | `/` | `frontend/src/routes/+page.server.ts` | Redirects to Seattle coordinates. |
+| `/about` | `frontend/src/routes/about/+page.svelte` | Search tips and weather data sources. |
 | `/{address}` | `frontend/src/routes/[address]/+page.server.ts` | Geocodes an address and redirects to coordinates. |
 | `/{lat},{lng}` | `frontend/src/routes/[lat=number],[lng=number]/` | Main forecast page. |
 | `/details/{lat},{lng}/{date}` | `frontend/src/routes/details/[lat=number],[lng=number]/[date]/` | Daily forecast detail page. |

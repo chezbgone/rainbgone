@@ -2,11 +2,14 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -39,10 +42,7 @@ type GeocodeResult struct {
 	Geometry         Geometry `json:"geometry"`
 }
 
-type GeocodeResponse struct {
-	Status  string          `json:"status"`
-	Results []GeocodeResult `json:"results"`
-}
+var errLocationNotFound = errors.New("location not found")
 
 // NominatimSearchResult represents a result from Nominatim search endpoint
 type NominatimSearchResult struct {
@@ -58,7 +58,7 @@ type NominatimReverseResult struct {
 	DisplayName string `json:"display_name"`
 }
 
-func geocode(address string) (*GeocodeResponse, error) {
+func geocode(address string) (*GeocodeResult, error) {
 	baseURL := "https://nominatim.openstreetmap.org/search"
 	params := url.Values{}
 	params.Add("q", address)
@@ -78,6 +78,10 @@ func geocode(address string) (*GeocodeResponse, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("geocoding returned HTTP %d", resp.StatusCode)
+	}
+
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("error reading geocoding response: %w", err)
@@ -89,8 +93,11 @@ func geocode(address string) (*GeocodeResponse, error) {
 		return nil, fmt.Errorf("error parsing geocoding response: %w", err)
 	}
 
+	if nominatimResults == nil {
+		return nil, errors.New("invalid geocoding response")
+	}
 	if len(nominatimResults) == 0 {
-		return nil, fmt.Errorf("no results found for address: %s", address)
+		return nil, errLocationNotFound
 	}
 
 	nomResult := nominatimResults[0]
@@ -103,7 +110,11 @@ func geocode(address string) (*GeocodeResponse, error) {
 		return nil, fmt.Errorf("error parsing lon: %w", err)
 	}
 
-	geocodeResult := GeocodeResult{
+	if math.IsNaN(lat) || math.IsNaN(lng) || math.Abs(lat) > 90 || math.Abs(lng) > 180 {
+		return nil, errors.New("invalid geocoding coordinates")
+	}
+
+	return &GeocodeResult{
 		FormattedAddress: nomResult.DisplayName,
 		Geometry: Geometry{
 			Location: Location{
@@ -111,11 +122,6 @@ func geocode(address string) (*GeocodeResponse, error) {
 				Lng: lng,
 			},
 		},
-	}
-
-	return &GeocodeResponse{
-		Status:  "OK",
-		Results: []GeocodeResult{geocodeResult},
 	}, nil
 }
 
@@ -185,23 +191,19 @@ func parseReverseGeocode(body []byte) (*GeocodeResult, error) {
 	}, nil
 }
 
-func geocode_one(address string) (*GeocodeResult, error) {
-	response, err := geocode(address)
-	if err != nil {
-		return nil, err
-	}
-	if len(response.Results) == 0 {
-		return nil, fmt.Errorf("no results found for address: %s", address)
-	}
-	return &response.Results[0], nil
-}
-
 func GeocodeHandler(w http.ResponseWriter, r *http.Request) {
-	params := r.URL.Query()
-	address := params.Get("address")
-	geocodeResp, err := geocode_one(address)
+	address := strings.TrimSpace(r.URL.Query().Get("address"))
+	if address == "" {
+		http.Error(w, "Address required", http.StatusBadRequest)
+		return
+	}
+	geocodeResp, err := geocode(address)
+	if errors.Is(err, errLocationNotFound) {
+		http.Error(w, "Location not found", http.StatusNotFound)
+		return
+	}
 	if err != nil {
-		http.Error(w, fmt.Sprintf("%v", err), http.StatusBadRequest)
+		http.Error(w, "Location search unavailable", http.StatusBadGateway)
 		return
 	}
 
