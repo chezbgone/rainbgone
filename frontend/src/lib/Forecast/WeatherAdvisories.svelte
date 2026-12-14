@@ -2,7 +2,7 @@
 	import type { WeatherAlert } from './types';
 
 	interface Props {
-		alerts?: WeatherAlert[];
+		alerts?: WeatherAlert[] | null;
 		timezone: string;
 		loadedAt: number;
 	}
@@ -42,7 +42,8 @@
 		return () => clearTimeout(timeout);
 	});
 
-	function officialAlertUrl(uri: string) {
+	function officialAlertUrl(uri: WeatherAlert['uri']) {
+		if (!uri) return;
 		try {
 			const url = new URL(uri);
 			if (url.protocol === 'https:' || url.protocol === 'http:') return url.href;

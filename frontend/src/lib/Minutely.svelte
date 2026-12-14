@@ -40,7 +40,7 @@
 				intensity,
 				error:
 					minute.precipIntensity > 0
-						? 0.0025 * Math.min(10, minute.precipIntensityError / minute.precipIntensity)
+						? 0.0025 * Math.min(10, (minute.precipIntensityError ?? 0) / minute.precipIntensity)
 						: 0
 			};
 		})

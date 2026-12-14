@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { number, percent } from '$lib/common/format';
 	import type { Snippet } from 'svelte';
 	import Measurement from '$lib/common/Measurement.svelte';
 	import WindDirection from '$lib/common/WindDirection.svelte';
@@ -18,23 +19,23 @@
 
 <div class="flex flex-wrap justify-center gap-x-4 gap-y-1 bg-neutral-100 px-4 py-2 text-sm">
 	<Measurement label="Wind">
-		{currently.windSpeed.toFixed(1)} mph
+		{number(currently.windSpeed, 1, ' mph')}
 		<WindDirection bearing={currently.windBearing} />
 	</Measurement>
 	<Measurement label="Humidity">
-		{currently.humidity * 100}%
+		{percent(currently.humidity)}
 	</Measurement>
 	<Measurement label="Dew Point">
-		{currently.dewPoint.toFixed(1)}°
+		{number(currently.dewPoint, 1, '°')}
 	</Measurement>
 	<Measurement label="UV Index">
-		{currently.uvIndex}
+		{number(currently.uvIndex)}
 	</Measurement>
 	<Measurement label="Visibility">
-		{currently.visibility.toFixed(1)} mi
+		{number(currently.visibility, 1, ' mi')}
 	</Measurement>
 	<Measurement label="Pressure">
-		{Math.round(currently.pressure)} mb
+		{number(currently.pressure, 0, ' mb')}
 	</Measurement>
 </div>
 
@@ -55,13 +56,13 @@
 			</div>
 			<div class="flex flex-wrap justify-center gap-x-2 text-sm sm:justify-start">
 				<Measurement label="Feels Like">
-					{Math.round(currently.apparentTemperature)}°
+					{number(currently.apparentTemperature, 0, '°')}
 				</Measurement>
 				<Measurement label="Low">
-					{Math.round(daily.data[0].temperatureLow)}°
+					{number(daily.data[0].temperatureLow, 0, '°')}
 				</Measurement>
 				<Measurement label="High">
-					{Math.round(daily.data[0].temperatureHigh)}°
+					{number(daily.data[0].temperatureHigh, 0, '°')}
 				</Measurement>
 			</div>
 		</div>

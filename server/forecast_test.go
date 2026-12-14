@@ -151,10 +151,36 @@ func TestForecastRetriesAfterInvalidProviderResponse(t *testing.T) {
 		{"array", http.StatusOK, "[]"},
 		{"error object", http.StatusOK, `{"message":"Forbidden"}`},
 	}
+	const firstHour = `{"time":1794351600,"temperature":50,"precipIntensity":0.1,"precipType":"rain","cloudCover":1}`
+	for _, change := range []struct{ name, from, to string }{
+		{"invalid timezone", "America/Los_Angeles", "Local"},
+		{"system timezone", "America/Los_Angeles", "right/UTC"},
+		{"posix timezone", "America/Los_Angeles", "posix/Etc/UTC"},
+		{"duplicate hour", firstHour, firstHour + "," + firstHour},
+		{"reversed hours", firstHour, firstHour + "," + strings.Replace(firstHour, "1794351600", "1794348000", 1)},
+		{"missing temperature", `"temperature":50,`, ""},
+		{"null icon", `"icon":"rain"`, `"icon":null`},
+		{"wrong measurement type", `"windSpeed":5`, `"windSpeed":"5"`},
+		{"null minute", `"data":[]`, `"data":[null]`},
+		{"missing minute intensity", `"data":[]`, `"data":[{"time":1794351600}]`},
+		{"bad second hour", `"cloudCover":1}`, `"cloudCover":1},null`},
+		{"missing cloud cover", `,"cloudCover":1`, ""},
+		{"invalid day time", "1794297600", "1e20"},
+		{"missing temperature minimum", `"temperatureMin":40,`, ""},
+		{"null sunrise", `"sunriseTime":1794322800`, `"sunriseTime":null`},
+		{"bad region", `"currently":`, `"alerts":[{"title":"Storm","expires":-999,"regions":[{}]}],"currently":`},
+		{"bad description", `"currently":`, `"alerts":[{"title":"Storm","expires":-999,"description":{}}],"currently":`},
+		{"bad URI", `"currently":`, `"alerts":[{"title":"Storm","expires":-999,"uri":42}],"currently":`},
+		{"malformed alerts", `"currently":`, `"alerts":[null],"currently":`},
+	} {
+		body := strings.Replace(testForecast, change.from, change.to, 1)
+		cases = append(cases, responseCase{change.name, http.StatusOK, body})
+	}
 	var valid map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(testForecast), &valid); err != nil {
 		t.Fatal(err)
 	}
+	cases = append(cases, responseCase{"empty hours", http.StatusOK, strings.Replace(testForecast, string(valid["hourly"]), `{"summary":"Rain","data":[]}`, 1)})
 	for _, field := range []string{"currently", "minutely", "hourly", "daily", "timezone"} {
 		incomplete := maps.Clone(valid)
 		delete(incomplete, field)
@@ -188,12 +214,13 @@ func TestForecastRetriesAfterInvalidProviderResponse(t *testing.T) {
 	}
 }
 
-func TestValidForecastIsCached(t *testing.T) {
+func TestForecastWithoutOptionalMeasurementsIsCached(t *testing.T) {
 	calls := 0
 	request := setupForecastTest(t, forecastProviders{
 		forecast: func() (*http.Response, error) {
 			calls++
-			return testResponse(http.StatusOK, testForecast), nil
+			body := strings.Replace(testForecast, `"windSpeed":5,`, "", 1)
+			return testResponse(http.StatusOK, strings.Replace(body, `"visibility":10`, `"visibility":null`, 1)), nil
 		},
 	})
 	for range 2 {
@@ -242,5 +269,33 @@ func TestForecastAddress(t *testing.T) {
 				t.Fatalf("expected intact forecast for %q, got %s", tc.wantAddress, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestPartialHistoryIsBestEffortAndRetried(t *testing.T) {
+	const hour = `{"time":1794348000,"temperature":45,"precipIntensity":0,"precipType":"none","cloudCover":0}`
+	calls := 0
+	request := setupForecastTest(t, forecastProviders{
+		timeMachine: func() (*http.Response, error) {
+			calls++
+			rows := hour
+			if calls == 1 {
+				rows = `{"time":1},null,` + hour + "," + hour + "," + strings.Replace(hour, "1794348000", "1794344400", 1)
+			}
+			return testResponse(http.StatusOK, `{"hourly":{"data":[`+rows+`]}}`), nil
+		},
+	})
+	for range 3 {
+		w := request()
+		var result struct {
+			Hours []struct{ Time int64 } `json:"hourlyFromMidnight"`
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil ||
+			len(result.Hours) != 2 || result.Hours[0].Time != 1794348000 || result.Hours[1].Time != 1794351600 {
+			t.Fatalf("unexpected merged forecast: %s", w.Body.String())
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("expected one retry then a cache hit, got %d requests", calls)
 	}
 }

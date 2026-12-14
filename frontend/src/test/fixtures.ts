@@ -83,5 +83,12 @@ export function currently(
 	time: number,
 	overrides: Partial<Forecast['currently']> = {}
 ): Forecast['currently'] {
-	return { ...hour(time), nearestStormDistance: 10, nearestStormBearing: 90, ...overrides };
+	return {
+		...hour(time),
+		summary: 'Clear',
+		icon: 'clear-day',
+		nearestStormDistance: 10,
+		nearestStormBearing: 90,
+		...overrides
+	};
 }

@@ -36,7 +36,7 @@
 			minRange: 10,
 			series: [
 				{ value: (h) => h.temperature, color: solid },
-				{ value: (h) => h.apparentTemperature, color: faint }
+				{ value: (h) => h.apparentTemperature ?? NaN, color: faint }
 			]
 		},
 		{
@@ -45,7 +45,7 @@
 			fromZero: true,
 			minRange: 0,
 			max: 100,
-			series: [{ value: (h) => h.precipProbability * 100, color: solid }]
+			series: [{ value: (h) => (h.precipProbability ?? NaN) * 100, color: solid }]
 		},
 		{
 			label: 'Humidity',
@@ -53,35 +53,35 @@
 			fromZero: true,
 			minRange: 0,
 			max: 100,
-			series: [{ value: (h) => h.humidity * 100, color: solid }]
+			series: [{ value: (h) => (h.humidity ?? NaN) * 100, color: solid }]
 		},
 		{
 			label: 'Dew Point',
 			unit: '°',
 			fromZero: false,
 			minRange: 5,
-			series: [{ value: (h) => h.dewPoint, color: solid }]
+			series: [{ value: (h) => h.dewPoint ?? NaN, color: solid }]
 		},
 		{
 			label: 'Wind Speed',
 			unit: ' mph',
 			fromZero: true,
 			minRange: 5,
-			series: [{ value: (h) => h.windSpeed, color: solid }]
+			series: [{ value: (h) => h.windSpeed ?? NaN, color: solid }]
 		},
 		{
 			label: 'Pressure',
 			unit: ' mb',
 			fromZero: false,
 			minRange: 0,
-			series: [{ value: (h) => h.pressure, color: solid }]
+			series: [{ value: (h) => h.pressure ?? NaN, color: solid }]
 		},
 		{
 			label: 'UV Index',
 			unit: '',
 			fromZero: true,
 			minRange: 8,
-			series: [{ value: (h) => h.uvIndex, color: solid }]
+			series: [{ value: (h) => h.uvIndex ?? NaN, color: solid }]
 		},
 		{
 			label: 'Visibility',
@@ -89,7 +89,7 @@
 			fromZero: true,
 			minRange: 8,
 			max: 10,
-			series: [{ value: (h) => h.visibility, color: solid }]
+			series: [{ value: (h) => h.visibility ?? NaN, color: solid }]
 		}
 	];
 </script>

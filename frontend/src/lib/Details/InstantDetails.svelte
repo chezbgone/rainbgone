@@ -13,10 +13,17 @@
 
 	let { hours, hour }: Props = $props();
 
-	const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+	type Reading = number | null | undefined;
+	const lerp = (a: Reading, b: Reading, t: number) => {
+		if (t === 0) return a;
+		if (a == null || b == null) return undefined;
+		return a + (b - a) * t;
+	};
 	// Shortest-arc interpolation for a compass bearing (handles the 360°→0° wrap so the
 	// wind arrow never spins the long way around).
-	const lerpAngle = (a: number, b: number, t: number) => {
+	const lerpAngle = (a: Reading, b: Reading, t: number) => {
+		if (t === 0) return a;
+		if (a == null || b == null) return undefined;
 		const diff = ((b - a + 540) % 360) - 180;
 		return (a + diff * t + 360) % 360;
 	};
@@ -45,10 +52,10 @@
 	const details = $derived([
 		{ label: 'Temp', value: `${number(values.temperature)}°` },
 		{ label: 'Precip', value: percent(values.precipProbability) },
-		{ label: 'Pressure', value: `${number(values.pressure, 1)} mb` },
+		{ label: 'Pressure', value: number(values.pressure, 1, ' mb') },
 		{ label: 'Humidity', value: percent(values.humidity) },
-		{ label: 'Dew Pt', value: `${number(values.dewPoint)}°` },
-		{ label: 'Visibility', value: `${number(values.visibility, 1)} mi` }
+		{ label: 'Dew Pt', value: number(values.dewPoint, 0, '°') },
+		{ label: 'Visibility', value: number(values.visibility, 1, ' mi') }
 	]);
 </script>
 
@@ -66,7 +73,8 @@
 	<div class="basis-1/2 sm:basis-1/4">
 		<span class="font-medium">UV Index:</span>
 		<span
-			class="ml-1 rounded px-1.5 py-0.5 font-light {Number.isFinite(values.uvIndex)
+			class="ml-1 rounded px-1.5 py-0.5 font-light {values.uvIndex != null &&
+			Number.isFinite(values.uvIndex)
 				? uvLevel(values.uvIndex)
 				: ''}"
 		>
@@ -76,7 +84,7 @@
 
 	<div class="basis-1/2 sm:basis-1/4">
 		<span class="font-medium">Wind:</span>
-		<span class="font-light">{number(values.windSpeed, 1)} mph</span>
+		<span class="font-light">{number(values.windSpeed, 1, ' mph')}</span>
 		<WindDirection bearing={values.windBearing} />
 	</div>
 </div>

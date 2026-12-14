@@ -1,8 +1,8 @@
 <script lang="ts">
-	let { amount }: { amount: number } = $props();
+	let { amount }: { amount?: number | null } = $props();
 </script>
 
-{#if Number.isFinite(amount) && amount > 0}
+{#if amount != null && Number.isFinite(amount) && amount > 0}
 	<div class="flex items-baseline gap-1">
 		<span class="font-medium">Precipitation</span>
 		<span>{amount.toFixed(2)} in</span>

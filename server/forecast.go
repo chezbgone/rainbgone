@@ -56,35 +56,6 @@ func getForecast(lat, lon float64) ([]byte, error) {
 	return body, nil
 }
 
-// Check the blocks consumed by the frontend before caching. In particular, valid
-// JSON error objects and null must never be presented as successful forecasts.
-func validateForecast(body []byte) error {
-	type dataBlock struct {
-		Data []map[string]interface{} `json:"data"`
-	}
-	var forecast struct {
-		Timezone  string                 `json:"timezone"`
-		Currently map[string]interface{} `json:"currently"`
-		Minutely  dataBlock              `json:"minutely"`
-		Hourly    dataBlock              `json:"hourly"`
-		Daily     dataBlock              `json:"daily"`
-	}
-	if err := json.Unmarshal(body, &forecast); err != nil {
-		return errors.New("weather provider returned invalid JSON")
-	}
-	if len(forecast.Currently) == 0 || forecast.Minutely.Data == nil ||
-		forecast.Hourly.Data == nil || len(forecast.Daily.Data) == 0 {
-		return errors.New("weather provider returned an incomplete forecast")
-	}
-	if forecast.Timezone == "" {
-		return errors.New("weather provider omitted timezone")
-	}
-	if _, err := time.LoadLocation(forecast.Timezone); err != nil {
-		return errors.New("weather provider returned an invalid timezone")
-	}
-	return nil
-}
-
 // getTimeMachine fetches the Time Machine forecast anchored at `ts`. Unlike the regular
 // forecast (whose hourly series starts at the current hour), this returns a clean
 // midnight-to-midnight block for the location's local day — used to backfill the
@@ -98,10 +69,10 @@ func validateForecast(body []byte) error {
 // the elapsed part of the local day (the caller uses local midnight) got a 6/6 historical
 // response in testing, vs. 5/6 for a raw `time.Now()`. See ForecastHandler for how `ts`
 // is derived from the location's timezone.
-func getTimeMachine(lat, lon float64, ts int64) ([]byte, error) {
+func getTimeMachine(lat, lon float64, ts int64) ([]any, error) {
 	cacheKey := fmt.Sprintf("%f,%f", lat, lon)
 	if cached, found := timeMachineCache.Get(cacheKey); found {
-		return cached, nil
+		return historicalHours(cached)
 	}
 
 	baseURL := "https://timemachine.pirateweather.net/forecast"
@@ -116,7 +87,7 @@ func getTimeMachine(lat, lon float64, ts int64) ([]byte, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("time machine returned status %d", resp.StatusCode)
 	}
 
@@ -125,8 +96,34 @@ func getTimeMachine(lat, lon float64, ts int64) ([]byte, error) {
 		return nil, fmt.Errorf("error reading time machine data: %w", err)
 	}
 
-	timeMachineCache.Set(cacheKey, body, forecastCacheTTL)
-	return body, nil
+	hours, err := historicalHours(body)
+	if err == nil {
+		timeMachineCache.Set(cacheKey, body, forecastCacheTTL)
+	}
+	return hours, err
+}
+
+// Return usable hours alongside an error for partial responses. The handler can
+// still backfill these hours, and the next request retries the provider.
+func historicalHours(body []byte) ([]any, error) {
+	var history map[string]any
+	if json.Unmarshal(body, &history) != nil {
+		return nil, errors.New("invalid time machine response")
+	}
+	rows := hourlyData(history)
+	hours := make([]any, 0, len(rows))
+	var previousHour map[string]any
+	for _, row := range rows {
+		hour, _ := row.(map[string]any)
+		if validHour(hour, previousHour) {
+			previousHour = hour
+			hours = append(hours, hour)
+		}
+	}
+	if len(hours) == 0 || len(hours) != len(rows) {
+		return hours, errors.New("missing or invalid historical hours")
+	}
+	return hours, nil
 }
 
 // hourlyData digs out the hourly.data array from an unmarshaled forecast/time
@@ -143,64 +140,24 @@ func hourlyData(m map[string]interface{}) []interface{} {
 	return data
 }
 
-// hourTime extracts the Unix `time` field from an hourly entry.
-func hourTime(h interface{}) (float64, bool) {
-	obj, ok := h.(map[string]interface{})
-	if !ok {
-		return 0, false
+// Both series have validated timestamps. Prefer the regular forecast from
+// its first hour onward, even when Time Machine also includes future hours.
+func mergeHourlyFromMidnight(forecastMap map[string]any, history []any) []any {
+	forecast := hourlyData(forecastMap)
+	if len(history) == 0 || len(forecast) == 0 {
+		return forecast
 	}
-	t, ok := obj["time"].(float64)
-	return t, ok
-}
-
-// mergeHourlyFromMidnight builds a single flat hourly series anchored at today's
-// local midnight, by prepending today's already-elapsed hours from the Time Machine
-// body onto the regular forecast (which starts at the current hour). The seam is a
-// plain timestamp threshold — Time Machine hours strictly before the forecast's first
-// (current) hour — so only today's past morning comes from the GFS-only Time Machine;
-// every hour the standard multi-model forecast covers is kept from it. The result is
-// chronological and contiguous. If timeMachineBody is nil/unparseable, the series
-// simply starts at the current hour (today's morning absent), matching pre-Time-Machine
-// behavior.
-func mergeHourlyFromMidnight(forecastMap map[string]interface{}, timeMachineBody []byte) []interface{} {
-	fcHours := hourlyData(forecastMap)
-
-	// cutoff = the standard forecast's first (current) hour.
-	var cutoff float64
-	hasCutoff := false
-	if len(fcHours) > 0 {
-		if t, ok := hourTime(fcHours[0]); ok {
-			cutoff = t
-			hasCutoff = true
+	cutoff := forecast[0].(map[string]any)["time"].(float64)
+	result := make([]any, 0, len(history)+len(forecast))
+	for _, hour := range history {
+		if hour.(map[string]any)["time"].(float64) < cutoff {
+			result = append(result, hour)
 		}
 	}
-
-	result := make([]interface{}, 0, len(fcHours)+24)
-	backfilled := 0
-
-	if hasCutoff && timeMachineBody != nil {
-		var tm map[string]interface{}
-		if err := json.Unmarshal(timeMachineBody, &tm); err != nil {
-			log.Printf("time machine body unparseable, today's hourly will start at the current hour: %v", err)
-		} else {
-			for _, h := range hourlyData(tm) {
-				if t, ok := hourTime(h); ok && t < cutoff {
-					result = append(result, h)
-					backfilled++
-				}
-			}
-			// A non-nil, parseable body that still backfills nothing is the known failure
-			// mode where Time Machine answers "now" with a forward-looking forecast instead
-			// of the historical local day (see getTimeMachine) — surface it instead of
-			// silently falling back, since it used to fail invisibly.
-			if backfilled == 0 {
-				log.Printf("time machine returned no hours before the forecast cutoff, today's hourly will start at the current hour")
-			}
-		}
+	if len(result) == 0 {
+		log.Print("time machine returned no hours before the forecast cutoff, today's hourly will start at the current hour")
 	}
-
-	result = append(result, fcHours...)
-	return result
+	return append(result, forecast...)
 }
 
 type forecastResult struct {
@@ -283,11 +240,11 @@ func ForecastHandler(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().In(loc)
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).Unix()
 
-	timeMachineBytes, err := getTimeMachine(lat, lng, midnight)
+	history, err := getTimeMachine(lat, lng, midnight)
 	if err != nil {
-		log.Printf("time machine fetch failed, today's hourly will start at the current hour: %v", err)
+		log.Printf("time machine backfill incomplete: %v", err)
 	}
-	forecastMap["hourlyFromMidnight"] = mergeHourlyFromMidnight(forecastMap, timeMachineBytes)
+	forecastMap["hourlyFromMidnight"] = mergeHourlyFromMidnight(forecastMap, history)
 
 	responseBytes, err := json.Marshal(forecastMap)
 	if err != nil {

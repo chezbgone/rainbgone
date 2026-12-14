@@ -47,3 +47,13 @@ it('retains the backend status and public error message', async () => {
 		body: { message: 'Error fetching weather data' }
 	});
 });
+
+it('rejects a timezone unsupported by Intl before rendering', async () => {
+	const fetch = vi
+		.fn<typeof globalThis.fetch>()
+		.mockResolvedValue(Response.json({ timezone: 'right/UTC' }));
+	await expect(loadForecast(fetch, coordinates.lat, coordinates.lng)).rejects.toMatchObject({
+		status: 502,
+		body: { message: 'Error fetching weather data' }
+	});
+});

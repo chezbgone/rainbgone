@@ -1,8 +1,8 @@
 <script lang="ts">
-	let { bearing }: { bearing: number } = $props();
+	let { bearing }: { bearing?: number | null } = $props();
 </script>
 
-{#if Number.isFinite(bearing)}
+{#if bearing != null && Number.isFinite(bearing)}
 	<!-- The bearing is where the wind comes from. Point the arrow where it blows. -->
 	<svg
 		class="ml-0.5 inline-block size-4 align-text-bottom"
