@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Day from './Day.svelte';
 	import type { Forecast } from '../Forecast/types';
-	import { hoursForDate } from '$lib/common/hourly';
+	import { groupHoursByDate } from '$lib/common/hourly';
 	import { formatDateKey } from '$lib/common/time';
 
 	interface Props {
@@ -15,6 +15,7 @@
 	let { daily, hourlyFromMidnight, lat, lng, timezone }: Props = $props();
 
 	const days = $derived(daily.data);
+	const hoursByDate = $derived(groupHoursByDate(hourlyFromMidnight, timezone));
 
 	const minTemp = $derived(Math.min(...days.map((d) => d.temperatureMin)));
 	const maxTemp = $derived(Math.max(...days.map((d) => d.temperatureMax)));
@@ -29,7 +30,7 @@
 				daily={day}
 				{minTemp}
 				{maxTemp}
-				hourly={hoursForDate(hourlyFromMidnight, formatDateKey(day.time, timezone), timezone)}
+				hourly={hoursByDate.get(formatDateKey(day.time, timezone)) ?? []}
 				{lat}
 				{lng}
 				{timezone}

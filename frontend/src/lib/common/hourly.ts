@@ -1,22 +1,30 @@
 import type { Forecast } from '$lib/Forecast/types';
 import { formatDateKey } from './time';
 
-// Include a closing tick for the final hour, without assuming midnight backfill
-// succeeded or that a local calendar day contains exactly 24 hours.
-export function hoursForDate(
-	series: Forecast['hourly']['data'],
-	date: string,
-	timezone: string
-): Forecast['hourly']['data'] {
-	let lastIndex = -1;
-	const hours = series.filter((hour, i) => {
-		const matches = formatDateKey(hour.time, timezone) === date;
-		if (matches) lastIndex = i;
-		return matches;
+type Hours = Forecast['hourly']['data'];
+
+export function groupHoursByDate(series: Hours, timezone: string): Map<string, Hours> {
+	const groups = new Map<string, Hours>();
+	const lastIndices = new Map<string, number>();
+
+	series.forEach((hour, index) => {
+		const date = formatDateKey(hour.time, timezone);
+		const hours = groups.get(date);
+		if (hours) hours.push(hour);
+		else groups.set(date, [hour]);
+		lastIndices.set(date, index);
 	});
-	if (hours.length === 0) return hours;
-	const last = hours[hours.length - 1];
-	const next = series[lastIndex + 1];
-	hours.push(next?.time === last.time + 3600 ? next : { ...last, time: last.time + 3600 });
-	return hours;
+
+	// Close each timeline with the next reading only if it's exactly one hour later.
+	for (const [date, index] of lastIndices) {
+		const last = series[index];
+		const next = series[index + 1];
+		const end = last.time + 3600;
+		groups.get(date)!.push(next?.time === end ? next : { ...last, time: end });
+	}
+	return groups;
+}
+
+export function hoursForDate(series: Hours, date: string, timezone: string): Hours {
+	return groupHoursByDate(series, timezone).get(date) ?? [];
 }

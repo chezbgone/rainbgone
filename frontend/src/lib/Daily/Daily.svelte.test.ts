@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { render, within } from '@testing-library/svelte';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import Daily from './Daily.svelte';
 import { day, hoursBetween } from '../../test/fixtures';
 
@@ -34,4 +34,25 @@ it('keeps daily rows usable when a later day has no hourly coverage', () => {
 	});
 	expect(getByText('No hourly timeline is available.')).toBeTruthy();
 	expect(getAllByRole('link', { name: 'more details', hidden: true })).toHaveLength(2);
+});
+
+it('groups a week of hours once with one local date formatter', () => {
+	const series = hoursBetween('2026-11-10T08:00:00Z', '2026-11-17T07:00:00Z');
+	const days = series.filter((_, i) => i % 24 === 0).map((h) => day(h.time));
+	const parts = vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts');
+	try {
+		const { container } = render(Daily, {
+			daily: { summary: 'Fixture', icon: 'clear-day', data: days },
+			hourlyFromMidnight: series,
+			lat: 0,
+			lng: 0,
+			timezone: 'America/Los_Angeles'
+		});
+		expect(container.querySelectorAll('details')).toHaveLength(7);
+		// Each row also formats its date for the lookup and its details link.
+		expect(parts.mock.calls.length).toBeLessThanOrEqual(series.length + 2 * days.length);
+		expect(new Set(parts.mock.contexts).size).toBe(1);
+	} finally {
+		parts.mockRestore();
+	}
 });

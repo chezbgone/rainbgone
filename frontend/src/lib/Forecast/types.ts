@@ -91,7 +91,7 @@ export interface Forecast {
 	};
 	// Flat hourly series anchored at today's local midnight (today's elapsed hours are
 	// backfilled by the backend via the Time Machine API). Select per-day stripes by
-	// local date with hoursForDate; backfill may be absent and DST days vary in length.
+	// local date with groupHoursByDate; backfill may be absent and DST days vary in length.
 	hourlyFromMidnight: Forecast['hourly']['data'];
 	daily: {
 		summary: string;
