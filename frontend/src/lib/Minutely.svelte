@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { prefersReducedMotion } from 'svelte/motion';
 	import type { Forecast } from '$lib/Forecast/types';
 
 	interface Props {
@@ -12,14 +13,23 @@
 
 	let { minutely }: Props = $props();
 	let canvas = $state<HTMLCanvasElement>();
-	let frameId = 0;
-	let wobbleStart = 0;
+	let visible = $state(false);
+	let visibilityState = $state<DocumentVisibilityState>();
 
 	const width = 350;
 	const height = 120;
 
-	const hasPrecip = $derived(minutely.data.some((minute) => minute.precipIntensity > 0));
 	const minutes = $derived(minutely.data.slice(0, 61));
+	const hasPrecip = $derived(minutes.some((minute) => minute.precipIntensity > 0));
+	const description = $derived.by(() => {
+		if (!hasPrecip) return '';
+		const peak = minutes.reduce((best, minute) =>
+			minute.precipIntensity > best.precipIntensity ? minute : best
+		);
+		const delay = Math.round((peak.time - minutes[0].time) / 60);
+		const when = delay === 0 ? 'now' : `in ${delay} minute${delay === 1 ? '' : 's'}`;
+		return `Next hour precipitation. ${minutely.summary} Peak intensity ${peak.precipIntensity} inches per hour ${when}.`;
+	});
 	const clamp = (value: number, min = 0, max = 1) => Math.min(Math.max(value, min), max);
 
 	const transformIntensity = (rawIntensity: number) => {
@@ -71,21 +81,13 @@
 		);
 	};
 
-	const drawFrame = () => {
-		if (!canvas) return;
-
-		const context = canvas.getContext('2d');
-		if (!context) return;
-
-		const devicePixelRatio = window.devicePixelRatio || 1;
-		const time = (0.0001 * (Date.now() - wobbleStart)) % 1;
-
-		if (canvas.width !== width * devicePixelRatio || canvas.height !== height * devicePixelRatio) {
-			canvas.width = width * devicePixelRatio;
-			canvas.height = height * devicePixelRatio;
-		}
-
-		context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+	function drawFrame(canvas: HTMLCanvasElement, context: CanvasRenderingContext2D, time: number) {
+		const ratio = window.devicePixelRatio || 1;
+		const pixelWidth = Math.round(width * ratio);
+		const pixelHeight = Math.round(height * ratio);
+		if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+		if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+		context.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0);
 		context.clearRect(0, 0, width, height);
 
 		context.fillStyle = '#80a5d6';
@@ -104,33 +106,57 @@
 		context.lineTo(-10, height);
 		context.lineTo(width, height);
 		context.fill();
-
-		frameId = requestAnimationFrame(drawFrame);
-	};
+	}
 
 	$effect(() => {
-		if (!hasPrecip || !canvas) {
-			cancelAnimationFrame(frameId);
+		if (!canvas) return;
+		if (typeof IntersectionObserver === 'undefined') {
+			visible = true;
 			return;
 		}
+		visible = false;
+		const observer = new IntersectionObserver((entries) => {
+			visible = entries[entries.length - 1].isIntersecting;
+		});
+		observer.observe(canvas);
+		return () => observer.disconnect();
+	});
 
-		wobbleStart = Date.now();
-		frameId = requestAnimationFrame(drawFrame);
+	$effect(() => {
+		const element = canvas;
+		if (!element || !visible || visibilityState === 'hidden') return;
+		const context = element.getContext('2d');
+		if (!context) return;
 
-		return () => {
-			cancelAnimationFrame(frameId);
+		drawFrame(element, context, 0);
+		if (prefersReducedMotion.current) return;
+
+		const start = performance.now();
+		let frameId: number;
+		const animate = (now: number) => {
+			drawFrame(element, context, ((now - start) * 0.0001) % 1);
+			frameId = requestAnimationFrame(animate);
 		};
+		frameId = requestAnimationFrame(animate);
+		return () => cancelAnimationFrame(frameId);
 	});
 </script>
+
+<svelte:document bind:visibilityState />
 
 {#if hasPrecip}
 	<div class="mx-auto px-4 pt-2 text-center">
 		<div class="text-lg font-light wrap-anywhere">Next Hour: {minutely.summary}</div>
 
-		<div class="mx-auto flex max-w-fit items-start gap-2 pt-4">
+		<div role="img" aria-label={description} class="mx-auto flex max-w-fit items-start gap-2 pt-4">
 			<div class="min-w-0">
 				<div class="relative h-[120px]">
-					<canvas bind:this={canvas} {width} {height} class="block h-full w-[350px] max-w-full"
+					<canvas
+						aria-hidden="true"
+						bind:this={canvas}
+						{width}
+						{height}
+						class="block h-full w-[350px] max-w-full"
 					></canvas>
 					<div class="pointer-events-none absolute inset-x-0 top-0 h-full">
 						{#each Array(3) as _}

@@ -27,11 +27,13 @@
 		);
 	};
 
-	const left = $derived(((daily.temperatureMin - minTemp) / (maxTemp - minTemp)) * 100);
-	const width = $derived(
-		((daily.temperatureMax - daily.temperatureMin) / (maxTemp - minTemp)) * 100
-	);
-	const right = $derived(((daily.temperatureMax - minTemp) / (maxTemp - minTemp)) * 100);
+	function temperaturePosition(value: number) {
+		return maxTemp > minTemp ? ((value - minTemp) / (maxTemp - minTemp)) * 100 : 50;
+	}
+
+	const left = $derived(temperaturePosition(daily.temperatureMin));
+	const right = $derived(temperaturePosition(daily.temperatureMax));
+	const width = $derived(right - left);
 
 	let opened = $state(false);
 	const detailsHref = $derived(`/details/${lat},${lng}/${formatDateKey(daily.time, timezone)}`);

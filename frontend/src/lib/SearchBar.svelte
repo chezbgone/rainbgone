@@ -34,7 +34,7 @@
 			type="text"
 			aria-label="Search for a location"
 			placeholder="City, postal code or address"
-			class="w-full rounded-full bg-white px-4 text-center text-lg focus:outline-none"
+			class="w-full rounded-full bg-white px-4 text-center text-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700"
 			bind:value={address}
 		/>
 	</form>

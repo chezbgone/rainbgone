@@ -75,6 +75,8 @@ The overview shows the forecast's Pirate Weather alerts between the current meas
 
 Both the main page's daily rows and the details loader use `frontend/src/lib/common/hourly.ts` to select entries by local calendar date and append a closing hourly tick. This keeps rows aligned when morning backfill is missing and on 23- or 25-hour daylight-saving days.
 
+The daily temperature bars put both labels at the center when the forecast has a single temperature. The next-hour precipitation chart describes the peak rate and timing for screen readers. Its canvas uses rounded backing dimensions at the device pixel ratio. Animation pauses outside the viewport and in hidden tabs. Reduced motion keeps the plot static while forecast updates still redraw it.
+
 ## Geocoding Flow
 
 Address routes are handled by `frontend/src/routes/[address]/+page.server.ts`.
@@ -98,6 +100,8 @@ Daily details live under `frontend/src/routes/details/[lat=number],[lng=number]/
 The server load (`frontend/src/routes/details/[lat=number],[lng=number]/[date]/+page.server.ts`) fetches the same `/api/forecast` response as the main forecast page, finds the requested daily forecast by local date, and selects that day's hourly entries from `hourlyFromMidnight` by filtering on local calendar date (`formatDateKey(h.time, timezone) === date`) rather than slicing by fixed index math — the Time Machine backfill is best-effort (see Forecast Flow), so a degraded/failing backfill can leave the series short or starting later than midnight, and date-filtering lets each day render whatever hours it actually has instead of every day sliding off its boundary in lockstep. The boundary is then closed with the real next hour when the series has one, or a synthesized `last.time + 3600` entry otherwise (giving `Stripes` the closing tick it needs to draw the day's last hour). The load also returns previous/next detail links when adjacent days exist.
 
 The overview and detail routes use the same forecast loader and expose `formattedAddress` to the root layout. The overview passes the route coordinates directly to the forecast component. The layout uses an empty search field when page data has no address.
+
+The details scrubber supports dragging, touch taps and keyboard selection. Arrow keys select adjacent hourly ticks, and Home and End select the first and last ticks. Keyboard selection scrolls the marker into view. The slider announces the forecast location's local time and zone. Its sibling charts describe the available range of each series, including apparent temperature. Keyboard changes and reduced-motion pointer changes bypass the spring animation.
 
 ## Map Flow
 

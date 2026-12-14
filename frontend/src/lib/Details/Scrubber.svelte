@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { clampXFraction, hourFromXFraction, hourXFraction } from './Charts/geometry';
-	import { Spring } from 'svelte/motion';
+	import { Spring, prefersReducedMotion } from 'svelte/motion';
 	import { untrack, type Snippet } from 'svelte';
 	import TimelineViewport from '$lib/common/TimelineViewport.svelte';
 	import type { Forecast } from '$lib/Forecast/types';
@@ -9,10 +9,11 @@
 
 	interface Props {
 		hours: HourlyDatum[];
+		timezone: string;
 		children: Snippet<[number]>;
 	}
 
-	let { hours, children }: Props = $props();
+	let { hours, timezone, children }: Props = $props();
 
 	// The stripes, charts and scrubber place each hour at the same fraction of the
 	// scrollable track, so the line stays aligned with both plots as they scroll.
@@ -33,7 +34,6 @@
 		return clampXFraction(hourXFraction(fractionalIndex, hs.length), hs.length);
 	}
 
-	let targetFraction = $state(initialFraction(hours));
 	// precision is in the same units as the spring's value — since position lives in [0,1]
 	// fraction space (not pixels), the default precision (0.01, tuned for pixel-scale values)
 	// is ~1% of the container width and causes a visible final-frame jump. Lower it so the
@@ -47,30 +47,56 @@
 	let surface = $state<HTMLDivElement>();
 	let dragPointer: number | undefined;
 
-	// Follow the pointer's target fraction with spring friction.
-	$effect(() => {
-		position.target = targetFraction;
-	});
+	function reveal(fraction: number) {
+		if (viewport && surface) {
+			viewport.scrollLeft = fraction * surface.offsetWidth - viewport.clientWidth / 2;
+		}
+	}
+
+	function handleKeyDown(event: KeyboardEvent) {
+		const last = hours.length - 1;
+		let next: number;
+		switch (event.key) {
+			case 'ArrowLeft':
+			case 'ArrowDown':
+				next = Math.ceil(scrubbedHour) - 1;
+				break;
+			case 'ArrowRight':
+			case 'ArrowUp':
+				next = Math.floor(scrubbedHour) + 1;
+				break;
+			case 'Home':
+				next = 0;
+				break;
+			case 'End':
+				next = last;
+				break;
+			default:
+				return;
+		}
+		event.preventDefault();
+		const fraction = hourXFraction(Math.max(0, Math.min(last, next)), hours.length);
+		position.set(fraction, { instant: true });
+		reveal(fraction);
+	}
 
 	// Bring the starting hour into view on mount and when the day changes.
 	const dayKey = $derived(hours[0]?.time);
 	$effect(() => {
 		dayKey;
-		const scrollport = viewport;
-		const track = surface;
-		if (!scrollport || !track) return;
+		if (!viewport || !surface) return;
 		untrack(() => {
 			const f = initialFraction(hours);
-			targetFraction = f;
 			position.set(f, { instant: true });
-			scrollport.scrollLeft = f * track.offsetWidth - scrollport.clientWidth / 2;
+			reveal(f);
 		});
 	});
 
 	function updateFromPointer(e: PointerEvent) {
 		const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
+		if (!rect.width) return;
 		const fraction = (e.clientX - rect.left) / rect.width;
-		targetFraction = clampXFraction(fraction, hours.length);
+		position.set(clampXFraction(fraction, hours.length), { instant: prefersReducedMotion.current });
 	}
 
 	function handlePointerDown(e: PointerEvent) {
@@ -94,16 +120,28 @@
 
 	const scrubberLeftPercent = $derived(position.current * 100);
 
-	// The fractional hour the line is currently drawn over, derived from the spring's rendered
-	// position (not the raw pointer target) so it stays visually tied to where the line
-	// actually is. Un-rounded so children can interpolate between the bracketing hours.
-	const scrubbedHour = $derived(hourFromXFraction(position.current, hours.length));
+	// Follow the rendered line. Remove floating point noise at whole hours so
+	// keyboard steps and exact readings don't depend on the following hour.
+	const scrubbedHour = $derived(
+		Number(hourFromXFraction(position.current, hours.length).toFixed(10))
+	);
+	const clock = $derived(
+		new Intl.DateTimeFormat('en-US', {
+			timeZone: timezone,
+			weekday: 'short',
+			hour: 'numeric',
+			minute: '2-digit',
+			timeZoneName: 'short'
+		})
+	);
+	const selectedTime = $derived.by(() => {
+		const index = Math.floor(scrubbedHour);
+		const start = hours[index].time;
+		const end = hours[index + 1]?.time ?? start;
+		return clock.format((start + (end - start) * (scrubbedHour - index)) * 1000);
+	});
 </script>
 
-<!-- Known a11y gap: this drag region is pointer-only. There's no keyboard/slider semantics
-     yet (role="slider", aria-valuemin/max/now, ArrowLeft/Right to step by an hour), so keyboard
-     and screen-reader users can't move the scrubber — InstantDetails stays at the centered hour
-     for them. TODO: add slider semantics + arrow-key handling. -->
 <TimelineViewport hourCount={hours.length} bind:viewport>
 	<div
 		bind:this={surface}
@@ -113,7 +151,24 @@
 		onpointerup={finishPointer}
 		onpointercancel={finishPointer}
 	>
-		<div class="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+		{#if hours.length > 1}
+			<!-- Keep the charts outside the slider so their semantics remain accessible. -->
+			<div
+				role="slider"
+				tabindex="0"
+				aria-label="Hourly forecast time"
+				aria-valuemin={0}
+				aria-valuemax={hours.length - 1}
+				aria-valuenow={scrubbedHour}
+				aria-valuetext={selectedTime}
+				onkeydown={handleKeyDown}
+				onfocus={() => reveal(position.current)}
+				class="peer pointer-events-none absolute inset-x-0 top-0 z-20 h-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-800"
+			></div>
+		{/if}
+		<div
+			class="pointer-events-none absolute inset-0 z-10 overflow-hidden peer-focus-visible:[&>div]:border-x-2 peer-focus-visible:[&>div]:border-sky-800"
+		>
 			<div
 				class="absolute inset-y-0 flex w-8 -translate-x-1/2 justify-center bg-red-500/5"
 				style="left: {scrubberLeftPercent}%"

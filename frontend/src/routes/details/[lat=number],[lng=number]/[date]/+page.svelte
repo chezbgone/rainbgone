@@ -29,7 +29,7 @@
 	<DayHighlights day={data.day} timezone={data.timezone} />
 
 	{#if data.hourly.length > 0}
-		<Scrubber hours={data.hourly}>
+		<Scrubber hours={data.hourly} timezone={data.timezone}>
 			{#snippet children(hour)}
 				<Stripes hours={data.hourly} timezone={data.timezone} embedded />
 				<div class="sticky left-0 w-[100cqw]">

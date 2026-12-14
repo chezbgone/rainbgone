@@ -31,6 +31,14 @@ it('updates icons and temperature-bar geometry when an existing day receives new
 	const bar = within(summary).getByTestId('temperature-bar');
 	expect(bar.style.marginLeft).toBe('20%');
 	expect(bar.style.width).toBe('40%');
+
+	await rerender({
+		daily: day(time, { temperatureMin: 40, temperatureMax: 40 }),
+		minTemp: 40,
+		maxTemp: 40
+	});
+	expect(bar.style.marginLeft).toBe('50%');
+	expect(bar.style.width).toBe('0%');
 });
 
 it('shows the precipitation accumulation in the expanded row and hides it on dry days', async () => {

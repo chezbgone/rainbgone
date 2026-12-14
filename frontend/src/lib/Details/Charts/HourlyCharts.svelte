@@ -12,6 +12,7 @@
 	let { hours, timezone }: Props = $props();
 
 	interface SeriesConfig {
+		label?: string;
 		value: (h: HourlyDatum) => number;
 		color: string;
 	}
@@ -36,7 +37,7 @@
 			minRange: 10,
 			series: [
 				{ value: (h) => h.temperature, color: solid },
-				{ value: (h) => h.apparentTemperature ?? NaN, color: faint }
+				{ label: 'Feels like', value: (h) => h.apparentTemperature ?? NaN, color: faint }
 			]
 		},
 		{
