@@ -8,9 +8,35 @@ import (
 	"testing"
 )
 
+func setupGeocodeTest(t *testing.T) {
+	t.Helper()
+	oldClient, oldCache, oldReverse, oldLimiter := geocodeHTTPClient, geocodeCache, reverseGeocodeCache, nominatimLimiter
+	t.Cleanup(func() {
+		geocodeHTTPClient, geocodeCache, reverseGeocodeCache, nominatimLimiter = oldClient, oldCache, oldReverse, oldLimiter
+	})
+	geocodeHTTPClient = &http.Client{CheckRedirect: oldClient.CheckRedirect}
+	geocodeCache = newProviderCache(geocodeCacheTTL, geocodeTimeout, parseGeocode)
+	reverseGeocodeCache = newProviderCache(geocodeCacheTTL, geocodeTimeout, parseReverseGeocode)
+	nominatimLimiter = newRequestLimiter(0)
+}
+
+func TestGeocodeRedirectDoesNotBypassLimit(t *testing.T) {
+	setupGeocodeTest(t)
+	calls := 0
+	geocodeHTTPClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		calls++
+		resp := testResponse(http.StatusFound, "")
+		resp.Header.Set("Location", "/redirected")
+		return resp, nil
+	})
+	w := httptest.NewRecorder()
+	NewMux().ServeHTTP(w, httptest.NewRequest("GET", "/geocode?address=Seattle", nil))
+	if calls != 1 || w.Code != http.StatusBadGateway {
+		t.Fatalf("got %d calls and HTTP %d", calls, w.Code)
+	}
+}
+
 func TestGeocodeHandler(t *testing.T) {
-	oldClient := geocodeHTTPClient
-	t.Cleanup(func() { geocodeHTTPClient = oldClient })
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -26,9 +52,10 @@ func TestGeocodeHandler(t *testing.T) {
 		{"invalid coordinates", 200, `[{"lat":"NaN","lon":"0"}]`, 502},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			geocodeHTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			setupGeocodeTest(t)
+			geocodeHTTPClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
 				return testResponse(tc.status, tc.body), nil
-			})}
+			})
 			w := httptest.NewRecorder()
 			NewMux().ServeHTTP(w, httptest.NewRequest("GET", "/geocode?address=Seattle", nil))
 			if w.Code != tc.want || strings.Contains(w.Body.String(), "private details") {

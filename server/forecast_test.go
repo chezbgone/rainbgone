@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 const testForecast = `{
@@ -33,17 +32,6 @@ func testResponse(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
 }
 
-type closingBody struct {
-	io.ReadCloser
-	done chan struct{}
-}
-
-func (b closingBody) Close() error {
-	err := b.ReadCloser.Close()
-	close(b.done)
-	return err
-}
-
 type forecastProviders struct {
 	forecast       func() (*http.Response, error)
 	timeMachine    func() (*http.Response, error)
@@ -54,10 +42,12 @@ type forecastProviders struct {
 // provider request is intercepted by a transport, including unexpected requests.
 func setupForecastTest(t *testing.T, providers forecastProviders) func() *httptest.ResponseRecorder {
 	t.Helper()
-	oldConfig, oldForecastClient, oldGeocodeClient := appConfig, forecastHTTPClient, geocodeHTTPClient
-	oldForecastCache, oldTimeMachineCache, oldGeocodeCache := forecastCache, timeMachineCache, reverseGeocodeCache
+	setupGeocodeTest(t)
+	oldConfig, oldForecastClient := appConfig, forecastHTTPClient
+	oldForecastCache, oldTimeMachineCache := forecastCache, timeMachineCache
 	appConfig = config{pirateWeatherKey: "dummy-test-key"}
-	forecastCache, timeMachineCache, reverseGeocodeCache = newCache(), newCache(), newCache()
+	forecastCache = newProviderCache(forecastCacheTTL, weatherTimeout, forecastBytes)
+	timeMachineCache = newProviderCache(forecastCacheTTL, weatherTimeout, historicalHours)
 	forecastHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Host {
 		case "api.pirateweather.net":
@@ -74,34 +64,21 @@ func setupForecastTest(t *testing.T, providers forecastProviders) func() *httpte
 			return nil, fmt.Errorf("unexpected weather provider host %q", r.URL.Host)
 		}
 	})}
-	geocodeDone := make(chan struct{})
-	geocodeHTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		resp := testResponse(http.StatusOK, testLocation)
+
+	geocodeHTTPClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
 		if providers.reverseGeocode != nil {
-			var err error
-			resp, err = providers.reverseGeocode()
-			if err != nil {
-				close(geocodeDone)
-				return nil, err
-			}
+			return providers.reverseGeocode()
 		}
-		resp.Body = closingBody{ReadCloser: resp.Body, done: geocodeDone}
-		return resp, nil
-	})}
+		return testResponse(http.StatusOK, testLocation), nil
+	})
 	t.Cleanup(func() {
-		appConfig, forecastHTTPClient, geocodeHTTPClient = oldConfig, oldForecastClient, oldGeocodeClient
-		forecastCache, timeMachineCache, reverseGeocodeCache = oldForecastCache, oldTimeMachineCache, oldGeocodeCache
+		appConfig, forecastHTTPClient = oldConfig, oldForecastClient
+		forecastCache, timeMachineCache = oldForecastCache, oldTimeMachineCache
 	})
 	return func() *httptest.ResponseRecorder {
 		t.Helper()
 		w := httptest.NewRecorder()
 		ForecastHandler(w, httptest.NewRequest(http.MethodGet, "/forecast?lat=47&lng=-122", nil))
-		// A failed forecast can return before geocoding finishes. Wait before retrying or restoring the clients.
-		select {
-		case <-geocodeDone:
-		case <-time.After(2 * time.Second):
-			t.Fatal("reverse geocode did not complete")
-		}
 		return w
 	}
 }
@@ -356,7 +333,7 @@ func TestTimeMachineCacheByLocalMidnight(t *testing.T) {
 		},
 	})
 	for _, midnight := range []int64{1794297600, 1794297600, 1794384000} {
-		if _, err := getTimeMachine(47, -122, midnight); err != nil {
+		if _, err := getTimeMachine(t.Context(), 47, -122, midnight); err != nil {
 			t.Fatal(err)
 		}
 	}

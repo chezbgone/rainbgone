@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,13 +13,54 @@ import (
 	"time"
 )
 
+const (
+	geocodeTimeout  = 5 * time.Second
+	geocodeCacheTTL = 24 * time.Hour
+)
+
 var geocodeHTTPClient = &http.Client{
-	Timeout: 5 * time.Second,
+	Timeout: geocodeTimeout,
+	// An automatic redirect would bypass the shared request limiter.
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+var geocodeCache = newProviderCache(geocodeCacheTTL, geocodeTimeout, parseGeocode)
+var reverseGeocodeCache = newProviderCache(geocodeCacheTTL, geocodeTimeout, parseReverseGeocode)
+var nominatimLimiter = newRequestLimiter(time.Second)
+
+// Serialize start times across search and reverse, including queued callers.
+// Canceled waiters leave without reserving future slots.
+type requestLimiter struct {
+	gate     chan struct{}
+	interval time.Duration
+	next     time.Time
 }
 
-var reverseGeocodeCache = newCache()
+func newRequestLimiter(interval time.Duration) *requestLimiter {
+	return &requestLimiter{gate: make(chan struct{}, 1), interval: interval}
+}
 
-const reverseGeocodeCacheTTL = 24 * time.Hour
+func (l *requestLimiter) wait(ctx context.Context) error {
+	select {
+	case l.gate <- struct{}{}:
+		defer func() { <-l.gate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if delay := time.Until(l.next); delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	l.next = time.Now().Add(l.interval)
+	return nil
+}
 
 type Location struct {
 	Lat float64 `json:"lat"`
@@ -69,37 +111,39 @@ func parseCoordinates(latitude, longitude string) (float64, float64, error) {
 	return lat, lng, nil
 }
 
-func geocode(address string) (*GeocodeResult, error) {
-	baseURL := "https://nominatim.openstreetmap.org/search"
-	params := url.Values{}
-	params.Add("q", address)
-	params.Add("format", "json")
-	params.Add("limit", "1")
-
-	urlStr := fmt.Sprintf("%s?%s", baseURL, params.Encode())
-	req, err := http.NewRequest("GET", urlStr, nil)
-	if err != nil {
-		return nil, fmt.Errorf("error creating request: %w", err)
+func nominatimRequest(path string, params url.Values) func(context.Context) ([]byte, error) {
+	client, limiter := geocodeHTTPClient, nominatimLimiter
+	return func(ctx context.Context) ([]byte, error) {
+		params.Set("format", "json")
+		urlStr := "https://nominatim.openstreetmap.org/" + path + "?" + params.Encode()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "rainbgone/1.0")
+		if err := limiter.wait(ctx); err != nil {
+			return nil, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("geocoding returned HTTP %d", resp.StatusCode)
+		}
+		return readProviderBody(resp.Body, maxGeocodeBytes)
 	}
-	req.Header.Set("User-Agent", "rainbgone/1.0")
+}
 
-	resp, err := geocodeHTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("error geocoding address: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
+func geocode(ctx context.Context, address string) (*GeocodeResult, error) {
+	params := url.Values{"q": {address}, "limit": {"1"}}
+	return geocodeCache.get(ctx, address, nominatimRequest("search", params))
+}
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("geocoding returned HTTP %d", resp.StatusCode)
-	}
-
-	body, err := readProviderBody(resp.Body, maxGeocodeBytes)
-	if err != nil {
-		return nil, fmt.Errorf("error reading geocoding response: %w", err)
-	}
-
+func parseGeocode(body []byte) (*GeocodeResult, error) {
 	var nominatimResults []NominatimSearchResult
-	err = json.Unmarshal(body, &nominatimResults)
+	err := json.Unmarshal(body, &nominatimResults)
 	if err != nil {
 		return nil, fmt.Errorf("error parsing geocoding response: %w", err)
 	}
@@ -128,43 +172,10 @@ func geocode(address string) (*GeocodeResult, error) {
 	}, nil
 }
 
-func reverseGeocode(lat, lng float64) (*GeocodeResult, error) {
+func reverseGeocode(ctx context.Context, lat, lng float64) (*GeocodeResult, error) {
 	cacheKey := fmt.Sprintf("%f,%f", lat, lng)
-	if cached, found := reverseGeocodeCache.Get(cacheKey); found {
-		return parseReverseGeocode(cached)
-	}
-
-	baseURL := "https://nominatim.openstreetmap.org/reverse"
-	params := url.Values{}
-	params.Add("lat", fmt.Sprintf("%f", lat))
-	params.Add("lon", fmt.Sprintf("%f", lng))
-	params.Add("format", "json")
-
-	urlStr := fmt.Sprintf("%s?%s", baseURL, params.Encode())
-	req, err := http.NewRequest("GET", urlStr, nil)
-	if err != nil {
-		return nil, fmt.Errorf("error creating request: %w", err)
-	}
-	req.Header.Set("User-Agent", "rainbgone/1.0")
-
-	resp, err := geocodeHTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("error reverse geocoding: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, err := readProviderBody(resp.Body, maxGeocodeBytes)
-	if err != nil {
-		return nil, fmt.Errorf("error reading reverse geocoding response: %w", err)
-	}
-
-	geocodeResult, err := parseReverseGeocode(body)
-	if err != nil {
-		return nil, err
-	}
-
-	reverseGeocodeCache.Set(cacheKey, body, reverseGeocodeCacheTTL)
-	return geocodeResult, nil
+	params := url.Values{"lat": {fmt.Sprintf("%f", lat)}, "lon": {fmt.Sprintf("%f", lng)}}
+	return reverseGeocodeCache.get(ctx, cacheKey, nominatimRequest("reverse", params))
 }
 
 func parseReverseGeocode(body []byte) (*GeocodeResult, error) {
@@ -200,7 +211,7 @@ func GeocodeHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Address required", http.StatusBadRequest)
 		return
 	}
-	geocodeResp, err := geocode(address)
+	geocodeResp, err := geocode(r.Context(), address)
 	if errors.Is(err, errLocationNotFound) {
 		http.Error(w, "Location not found", http.StatusNotFound)
 		return

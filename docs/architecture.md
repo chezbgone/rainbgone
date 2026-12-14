@@ -57,7 +57,7 @@ The main forecast page is `frontend/src/routes/[lat=number],[lng=number]/+page.s
 2. The SvelteKit server load uses `frontend/src/lib/Forecast/load-forecast.server.ts` to fetch `/api/forecast?lat=...&lng=...` and pass the address to the layout as `formattedAddress`.
 3. `frontend/src/hooks.server.ts` proxies `/api/forecast` to the Go backend `/forecast`.
 4. `ForecastHandler` requires finite `lat` and `lng` values within inclusive ranges of −90 to 90 and −180 to 180 respectively. Invalid coordinates return 400 before any provider calls.
-5. `ForecastHandler` starts the Pirate Weather forecast and Nominatim reverse geocode concurrently. The best-effort Time Machine backfill runs after the forecast provides the location's timezone.
+5. `ForecastHandler` starts the Pirate Weather forecast and Nominatim reverse geocode concurrently. The best-effort Time Machine backfill starts as soon as the forecast provides the location's timezone, even if reverse geocoding is still pending. A failed forecast cancels its reverse lookup.
 6. Before caching a successful Pirate Weather response, the backend checks the timezone, current conditions, block summaries, timestamps, and data used to draw the forecast. Hourly and daily series must contain entries. The minute series may be empty. Optional measurements such as wind speed, visibility, and humidity may be absent or null. The overview and detail readouts show `N/A` for unavailable values. Upstream HTTP errors or malformed payloads return a generic `502` and are retried on the next request.
 7. The reverse geocode result is added as `formatted_address`. If reverse geocoding fails or returns no address, the forecast is still served with latitude and longitude as the label.
 8. The backend builds `hourlyFromMidnight` by prepending the contiguous run of Time Machine hours immediately before the regular forecast. It walks backward from the first forecast timestamp in 3,600-second steps, stopping at the first gap. This keeps chart positions and the scrubber aligned across missing hours and daylight-saving changes. If the preceding hour is unavailable, the timeline starts at the current forecast hour. The original `hourly` series stays intact for radar selection and the next 24 hours strip.
@@ -87,7 +87,9 @@ Address routes are handled by `frontend/src/routes/[address]/+page.server.ts`.
 
 The backend rejects Nominatim responses over 256 KiB before parsing or caching. Oversized searches return 502 and oversized reverse lookups use the coordinate fallback.
 
-Reverse geocoding happens inside the forecast route so coordinate-based pages can still show a formatted location. It is best-effort: outages, locations without a result, and empty addresses fall back to a coordinate label without blocking weather data. Reverse geocode responses are cached in memory by latitude and longitude for 24 hours.
+Reverse geocoding happens inside the forecast route so coordinate-based pages can still show a formatted location. It is best-effort: outages, locations without a result, and empty addresses fall back to a coordinate label without blocking weather data. Successful searches are cached by trimmed address and reverse lookups by latitude and longitude for 24 hours. Empty search results and provider failures are retried on the next request.
+
+Search and reverse cache misses share one process-wide Nominatim limit of one request start per second. The five-second geocoding deadline includes time spent waiting for a slot. The client rejects redirects so they cannot bypass the limit.
 
 ## Details Page Flow
 
@@ -128,12 +130,13 @@ The map is **non-interactive until clicked**: the container starts `pointer-even
 
 ## Caching
 
-All caches use `server/cache.go`.
+All caches use `server/cache.go`. For forecast, Time Machine, and both geocoding endpoints, concurrent misses for the same key share one provider call. Each handler stops waiting when its request is canceled. The last caller to leave cancels outstanding work. Each Pirate Weather call has a ten-second deadline and each Nominatim call has a five-second deadline, measured from the first miss.
 
 | Cache | Key | TTL |
 | --- | --- | --- |
 | Forecast | `lat,lng` | 1 minute |
 | Time Machine | `lat,lng,localMidnightUnix` | 1 minute |
+| Forward geocode | trimmed address | 24 hours |
 | Reverse geocode | `lat,lng` | 24 hours |
 | Temperature city samples | city coordinates, model run, forecast hour | 24 hours |
 

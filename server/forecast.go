@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,48 +11,54 @@ import (
 	"time"
 )
 
-var forecastHTTPClient = &http.Client{
-	Timeout: 10 * time.Second,
+const (
+	forecastCacheTTL = time.Minute
+	weatherTimeout   = 10 * time.Second
+)
+
+var forecastHTTPClient = &http.Client{Timeout: weatherTimeout}
+var forecastCache = newProviderCache(forecastCacheTTL, weatherTimeout, forecastBytes)
+var timeMachineCache = newProviderCache(forecastCacheTTL, weatherTimeout, historicalHours)
+
+// The cached forecast is already validated. Each handler decodes its own
+// copy to add the address and merged hours.
+func forecastBytes(body []byte) ([]byte, error) { return body, nil }
+
+func getForecast(ctx context.Context, lat, lon float64) ([]byte, error) {
+	cacheKey := fmt.Sprintf("%f,%f", lat, lon)
+	requestURL := fmt.Sprintf("https://api.pirateweather.net/forecast/%s/%f,%f?extend=hourly", appConfig.pirateWeatherKey, lat, lon)
+	fetch := weatherRequest(requestURL, "weather provider")
+	return forecastCache.get(ctx, cacheKey, func(ctx context.Context) ([]byte, error) {
+		body, err := fetch(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return body, validateForecast(body)
+	})
 }
 
-var forecastCache = newCache()
-var timeMachineCache = newCache()
-
-const forecastCacheTTL = 1 * time.Minute
-
-func getForecast(lat, lon float64) ([]byte, error) {
-	cacheKey := fmt.Sprintf("%f,%f", lat, lon)
-	if cached, found := forecastCache.Get(cacheKey); found {
-		return cached, nil
+func weatherRequest(requestURL, provider string) func(context.Context) ([]byte, error) {
+	client := forecastHTTPClient
+	return func(ctx context.Context) ([]byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s request", provider)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			// net/http errors include the full URL, whose path contains the API key.
+			return nil, fmt.Errorf("%s request failed", provider)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("%s returned status %d", provider, resp.StatusCode)
+		}
+		body, err := readProviderBody(resp.Body, maxForecastBytes)
+		if err != nil {
+			return nil, fmt.Errorf("error reading %s data", provider)
+		}
+		return body, nil
 	}
-
-	baseURL := "https://api.pirateweather.net/forecast"
-	apiKey := appConfig.pirateWeatherKey
-	params := url.Values{}
-	params.Add("extend", "hourly")
-	url := fmt.Sprintf("%s/%s/%f,%f?%s", baseURL, apiKey, lat, lon, params.Encode())
-
-	resp, err := forecastHTTPClient.Get(url)
-	if err != nil {
-		// net/http errors include the full URL, whose path contains the API key.
-		return nil, errors.New("weather provider request failed")
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("weather provider returned status %d", resp.StatusCode)
-	}
-
-	body, err := readProviderBody(resp.Body, maxForecastBytes)
-	if err != nil {
-		return nil, fmt.Errorf("error reading weather data: %w", err)
-	}
-
-	if err := validateForecast(body); err != nil {
-		return nil, err
-	}
-	forecastCache.Set(cacheKey, body, forecastCacheTTL)
-	return body, nil
 }
 
 // getTimeMachine fetches the Time Machine forecast anchored at `ts`. Unlike the regular
@@ -67,38 +74,15 @@ func getForecast(lat, lon float64) ([]byte, error) {
 // the elapsed part of the local day (the caller uses local midnight) got a 6/6 historical
 // response in testing, vs. 5/6 for a raw `time.Now()`. See ForecastHandler for how `ts`
 // is derived from the location's timezone.
-func getTimeMachine(lat, lon float64, ts int64) ([]any, error) {
+func getTimeMachine(ctx context.Context, lat, lon float64, ts int64) ([]any, error) {
 	cacheKey := fmt.Sprintf("%f,%f,%d", lat, lon, ts)
-	if cached, found := timeMachineCache.Get(cacheKey); found {
-		return historicalHours(cached)
-	}
-
 	baseURL := "https://timemachine.pirateweather.net/forecast"
 	apiKey := appConfig.pirateWeatherKey
 	params := url.Values{}
 	params.Add("exclude", "minutely,alerts")
 	requestURL := fmt.Sprintf("%s/%s/%f,%f,%d?%s", baseURL, apiKey, lat, lon, ts, params.Encode())
 
-	resp, err := forecastHTTPClient.Get(requestURL)
-	if err != nil {
-		return nil, errors.New("time machine request failed")
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("time machine returned status %d", resp.StatusCode)
-	}
-
-	body, err := readProviderBody(resp.Body, maxForecastBytes)
-	if err != nil {
-		return nil, fmt.Errorf("error reading time machine data: %w", err)
-	}
-
-	hours, err := historicalHours(body)
-	if err == nil {
-		timeMachineCache.Set(cacheKey, body, forecastCacheTTL)
-	}
-	return hours, err
+	return timeMachineCache.get(ctx, cacheKey, weatherRequest(requestURL, "time machine"))
 }
 
 // Return usable hours alongside an error for partial responses. The handler can
@@ -163,11 +147,6 @@ func mergeHourlyFromMidnight(forecastMap map[string]any, history []any) []any {
 	return append(history[start:end:end], forecast...)
 }
 
-type forecastResult struct {
-	body []byte
-	err  error
-}
-
 type reverseGeocodeResult struct {
 	result *GeocodeResult
 	err    error
@@ -182,29 +161,45 @@ func ForecastHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	forecastCh := make(chan forecastResult, 1)
-	go func() {
-		forecastBytes, err := getForecast(lat, lng)
-		forecastCh <- forecastResult{
-			body: forecastBytes,
-			err:  err,
-		}
-	}()
-
+	ctx, cancel := context.WithCancel(r.Context())
 	geocodeCh := make(chan reverseGeocodeResult, 1)
 	go func() {
-		geocodeResp, err := reverseGeocode(lat, lng)
+		geocodeResp, err := reverseGeocode(ctx, lat, lng)
 		geocodeCh <- reverseGeocodeResult{
 			result: geocodeResp,
 			err:    err,
 		}
 	}()
 
-	forecastResp := <-forecastCh
-	if forecastResp.err != nil {
+	forecast, err := getForecast(ctx, lat, lng)
+	if err != nil {
+		cancel()
+		<-geocodeCh
 		http.Error(w, "Error fetching weather data", http.StatusBadGateway)
 		return
 	}
+	var forecastMap map[string]any
+	if json.Unmarshal(forecast, &forecastMap) != nil {
+		cancel()
+		<-geocodeCh
+		http.Error(w, "Error parsing weather data", http.StatusBadGateway)
+		return
+	}
+
+	// Start history as soon as we know the timezone, even if reverse geocoding is still pending.
+	tz, _ := forecastMap["timezone"].(string)
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		loc = time.UTC
+	}
+	now := time.Now().In(loc)
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).Unix()
+
+	history, err := getTimeMachine(ctx, lat, lng, midnight)
+	if err != nil {
+		log.Printf("time machine backfill incomplete: %v", err)
+	}
+	forecastMap["hourlyFromMidnight"] = mergeHourlyFromMidnight(forecastMap, history)
 
 	geocodeResp := <-geocodeCh
 	formattedAddress := fmt.Sprintf("%f, %f", lat, lng)
@@ -214,36 +209,8 @@ func ForecastHandler(w http.ResponseWriter, r *http.Request) {
 		log.Print("reverse geocode unavailable, using coordinates for the forecast address")
 	}
 
-	var forecastMap map[string]interface{}
-	err = json.Unmarshal(forecastResp.body, &forecastMap)
-	if err != nil {
-		http.Error(w, "Error parsing weather data", http.StatusBadGateway)
-		return
-	}
-
+	cancel()
 	forecastMap["formatted_address"] = formattedAddress
-
-	// The Time Machine call runs after (not concurrently with) the forecast fetch because
-	// it needs the location's timezone, which only the forecast response carries. It's
-	// anchored to local midnight rather than time.Now() — see getTimeMachine for why: the
-	// upstream API is unreliable about "now" and reliably returns the historical local day
-	// when asked about a timestamp well inside the elapsed part of the day. It's still
-	// best-effort: on failure, the midnight-anchored series simply starts at the current
-	// hour (today's elapsed morning absent).
-	tz, _ := forecastMap["timezone"].(string)
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
-		loc = time.UTC
-	}
-	now := time.Now().In(loc)
-	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).Unix()
-
-	history, err := getTimeMachine(lat, lng, midnight)
-	if err != nil {
-		log.Printf("time machine backfill incomplete: %v", err)
-	}
-	forecastMap["hourlyFromMidnight"] = mergeHourlyFromMidnight(forecastMap, history)
-
 	responseBytes, err := json.Marshal(forecastMap)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Error generating response: %v", err), http.StatusInternalServerError)
