@@ -28,6 +28,10 @@
 
 <svelte:document onvisibilitychange={refreshForecast} />
 
+<svelte:head>
+	<title>Rainbgone</title>
+</svelte:head>
+
 <Header />
 <SearchBar defaultAddress={page.data.formattedAddress ?? ''} back={page.data.links?.back} />
 {@render children()}
