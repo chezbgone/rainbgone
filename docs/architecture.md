@@ -109,7 +109,7 @@ The map feature lives in `frontend/src/lib/Map/`. `Map.svelte` owns the active l
 
 Current map behavior:
 
-1. `LazyMap.svelte` client-only-imports `Map.svelte` on mount (MapLibre is WebGL/`window`-dependent, and this keeps the large `maplibre-gl` bundle out of the entry chunk).
+1. `LazyMap.svelte` renders a map-sized placeholder during SSR. In the browser, an `IntersectionObserver` starts the dynamic import of `Map.svelte` when the placeholder is visible or within 300 px above or below the viewport. Browsers without observer support start the import on mount. Once loaded, the map stays mounted when scrolled out of view, preserving the camera, layer and timeline.
 2. MapLibre GL JS initializes a map from one of two Mapbox-GL style-spec documents in the map directory, `temp_base_style.json` and `precip_base_style.json`.
 3. Each style draws the basemap from **OpenFreeMap** vector tiles (`tiles.openfreemap.org/planet`, no API key) — water, roads, borders, and place data for city labels. There is no raster background layer.
 4. `Forecast.svelte` derives `precipitationSoon` from the next 12 hours of forecast data. It defaults the map to Radar when true and Temperature otherwise. The layer dropdown overrides that choice while the map component is mounted. Switching cancels any pending overlay request and stages the selected overlay in the same MapLibre instance. Once its tiles are ready, a style diff applies the selected basemap and keeps the staged tiles and camera. If a switch fails, the dropdown and timeline return to the layer still on the map.

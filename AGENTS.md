@@ -83,7 +83,7 @@ Use `type: short description`. Body is optional — only include one if it adds 
 
 ## Map and Tile Changes
 
-The map feature lives in `frontend/src/lib/Map/`. `LazyMap.svelte` loads the **MapLibre GL JS** component on mount. The basemap is **OpenFreeMap vector tiles** (`tiles.openfreemap.org`, no API key), styled by `temp_base_style.json` / `precip_base_style.json` (Mapbox-GL style spec). `raster-overlay.ts` manages weather overlays as separate runtime raster sources and layers.
+The map feature lives in `frontend/src/lib/Map/`. `LazyMap.svelte` loads the **MapLibre GL JS** component as its placeholder approaches the viewport. The basemap is **OpenFreeMap vector tiles** (`tiles.openfreemap.org`, no API key), styled by `temp_base_style.json` / `precip_base_style.json` (Mapbox-GL style spec). `raster-overlay.ts` manages weather overlays as separate runtime raster sources and layers.
 
 - **Layer selection and timeline.** The map defaults to Radar when `precipitationSoon` is true and Temperature otherwise. The dropdown in `MapControls.svelte` overrides that default. The shared timeline steps through available frames and shows the timestamp of the frame on the map.
 - **Radar overlay.** `map-frames.ts` gets frame metadata from the configured **LibreWXR** API. The browser fetches radar tiles directly from the host returned in that metadata. Keep the CC-BY attribution.
