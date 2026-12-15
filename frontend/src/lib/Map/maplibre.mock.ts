@@ -15,7 +15,6 @@ type SourceEvent = 'sourcedata' | 'sourcedataabort';
 class TileManagerMock {
 	isLoaded = false;
 	renderableIds: string[] = [];
-	loaded = () => this.isLoaded;
 	getRenderableIds = () => this.renderableIds;
 }
 
@@ -38,6 +37,7 @@ export class MapMock {
 	private styleSources: Record<string, SourceSpecification> = {};
 	geojsonSources = new Map<string, GeoJSONSourceMock>();
 	style = { tileManagers: {} as Record<string, TileManagerMock> };
+	isSourceLoaded = vi.fn((id: string) => this.style.tileManagers[id]?.isLoaded ?? false);
 	addLayer = vi.fn<(layer: LayerSpecification, beforeId?: string) => void>();
 	addSource = vi.fn<(id: string, source: SourceSpecification) => void>((id, source) => {
 		if (source.type === 'raster') this.style.tileManagers[id] = new TileManagerMock();

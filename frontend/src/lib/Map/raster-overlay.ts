@@ -24,6 +24,21 @@ interface FrameCallbacks {
 const FRAME_LOAD_TIMEOUT_MS = 10_000;
 const FRAME_OPACITY = 0.7;
 
+// isSourceLoaded includes errored tiles, and a previously loaded tile may have
+// left the viewport. MapLibre 5 has no public raster query for drawable tiles.
+// Keep the displayed frame if the internal API changes.
+function isFrameReady(map: Map, id: string) {
+	const manager = map.style?.tileManagers?.[id];
+	if (typeof manager?.getRenderableIds !== 'function' || !map.isSourceLoaded(id)) return false;
+
+	try {
+		const ids = manager.getRenderableIds();
+		return Array.isArray(ids) && ids.length > 0;
+	} catch {
+		return false;
+	}
+}
+
 export function createRasterOverlay(map: Map) {
 	let basemap: StyleSpecification | undefined;
 	let visibleSourceId: string | undefined;
@@ -89,9 +104,7 @@ export function createRasterOverlay(map: Map) {
 
 		function showFrameIfReady() {
 			if (!pending || !callbacks.isCurrent()) return false;
-			const tiles = map.style?.tileManagers[id];
-			// MapLibre also considers sources with only errored tiles loaded.
-			if (!tiles?.loaded() || tiles.getRenderableIds().length === 0) return false;
+			if (!isFrameReady(map, id)) return false;
 
 			stopWaiting();
 			if (visibleSourceId) removeFrame(visibleSourceId);

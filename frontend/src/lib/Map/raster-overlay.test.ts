@@ -101,3 +101,83 @@ it('keeps a staged source when applying a different basemap and layer order', as
 	expect(nextStyle.layers.map(({ id }) => id)).toEqual([sourceId, 'Ocean']);
 	expect(nextStyle.layers[0]).toMatchObject({ paint: { 'raster-opacity': 0.7 } });
 });
+
+it.each(['sourcedata', 'sourcedataabort', 'silent 404'] as const)(
+	'keeps the displayed frame when %s settles without drawable tiles',
+	async (event) => {
+		vi.useFakeTimers();
+		const { map, raster } = await loadRadarFrame();
+		const callbacks = frameCallbacks();
+		raster.stageFrame(radar, tileUrl, callbacks);
+
+		if (event === 'silent 404') {
+			map.style.tileManagers['radar-next'].isLoaded = true;
+		} else {
+			await map.emitSourceData({ tile: undefined }, event);
+			expect(map.isSourceLoaded).toHaveBeenCalledWith('radar-next');
+		}
+		expect(map.removeSource).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(10_000);
+
+		expect(callbacks.onReady).not.toHaveBeenCalled();
+		expect(callbacks.onError).toHaveBeenCalledOnce();
+		expect(map.removeLayer).toHaveBeenCalledExactlyOnceWith('radar-next');
+		expect(map.removeSource).toHaveBeenCalledExactlyOnceWith('radar-next');
+	}
+);
+
+it('rechecks source readiness when more tiles start loading before promotion', async () => {
+	const { map, raster } = await loadRadarFrame();
+	const callbacks = frameCallbacks();
+	raster.stageFrame(radar, tileUrl, callbacks);
+
+	const completion = map.emitSourceData();
+	map.style.tileManagers['radar-next'].isLoaded = false;
+	await completion;
+	expect(callbacks.onReady).not.toHaveBeenCalled();
+	expect(map.removeLayer).not.toHaveBeenCalled();
+
+	await map.emitSourceData();
+	expect(callbacks.onReady).toHaveBeenCalledOnce();
+});
+
+it.each(['missing', 'throwing'])(
+	'keeps the displayed frame if the tile query is %s',
+	async (mode) => {
+		vi.useFakeTimers();
+		const { map, raster } = await loadRadarFrame();
+		const callbacks = frameCallbacks();
+		raster.stageFrame(radar, tileUrl, callbacks);
+		const manager = map.style.tileManagers['radar-next'];
+		if (mode === 'missing') {
+			Reflect.deleteProperty(manager, 'getRenderableIds');
+		} else {
+			manager.getRenderableIds = () => {
+				throw new Error('Unavailable');
+			};
+		}
+
+		await map.emitSourceData();
+		await vi.advanceTimersByTimeAsync(10_000);
+
+		expect(callbacks.onReady).not.toHaveBeenCalled();
+		expect(callbacks.onError).toHaveBeenCalledOnce();
+		expect(map.removeSource).toHaveBeenCalledExactlyOnceWith('radar-next');
+	}
+);
+
+it('discards only the staged frame when a source error races with readiness', async () => {
+	vi.useFakeTimers();
+	const { map, raster } = await loadRadarFrame();
+	const callbacks = frameCallbacks();
+	raster.stageFrame(radar, tileUrl, callbacks);
+
+	const completion = map.emitSourceData();
+	await map.failLoadingTiles();
+	await completion;
+	await vi.advanceTimersByTimeAsync(10_000);
+
+	expect(callbacks.onReady).not.toHaveBeenCalled();
+	expect(callbacks.onError).toHaveBeenCalledOnce();
+	expect(map.removeSource).toHaveBeenCalledExactlyOnceWith('radar-next');
+});
