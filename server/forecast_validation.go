@@ -10,66 +10,72 @@ import (
 
 // Validate the exact keys sent to Svelte. Struct decoding also accepts differently
 // capitalized keys, which would be missing when read from the forwarded JSON.
-func validateForecast(body []byte) error {
+func parseForecast(body []byte) (*forecastData, error) {
 	var forecast map[string]any
 	if err := json.Unmarshal(body, &forecast); err != nil {
-		return errors.New("weather provider returned invalid JSON")
+		return nil, errors.New("weather provider returned invalid JSON")
 	}
 	zone, _ := forecast["timezone"].(string)
 	// Go also accepts system zoneinfo files which Intl cannot format.
 	if zone == "" || zone == "Local" || zone == "localtime" || zone == "posixrules" ||
 		strings.HasPrefix(zone, "right/") || strings.HasPrefix(zone, "posix/") {
-		return errors.New("weather provider returned a system timezone")
+		return nil, errors.New("weather provider returned a system timezone")
 	}
-	if _, err := time.LoadLocation(zone); err != nil {
-		return errors.New("weather provider returned an invalid timezone")
+	location, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, errors.New("weather provider returned an invalid timezone")
 	}
 
 	current, _ := forecast["currently"].(map[string]any)
 	if !validTime(current["time"]) || !hasText(current["summary"]) || !hasText(current["icon"]) ||
 		!hasNumbers(current, "temperature") || !validMeasurements(current) {
-		return errors.New("invalid current conditions")
+		return nil, errors.New("invalid current conditions")
 	}
-	for _, name := range []string{"minutely", "hourly", "daily"} {
-		block, _ := forecast[name].(map[string]any)
-		rows, _ := block["data"].([]any)
-		if !hasText(block["summary"]) || rows == nil || (name != "minutely" && len(rows) == 0) {
-			return errors.New("incomplete forecast block")
+	minutes := forecastRows(forecast["minutely"])
+	hourly := forecastRows(forecast["hourly"])
+	days := forecastRows(forecast["daily"])
+	if minutes == nil || len(hourly) == 0 || len(days) == 0 {
+		return nil, errors.New("incomplete forecast block")
+	}
+	for _, row := range minutes {
+		entry, _ := row.(map[string]any)
+		if !validTime(entry["time"]) || !hasNumbers(entry, "precipIntensity") ||
+			!optionalNumbers(entry, "precipIntensityError") {
+			return nil, errors.New("invalid minute")
 		}
-		var previousHour map[string]any
-		for _, row := range rows {
-			entry, _ := row.(map[string]any)
-			switch name {
-			case "minutely":
-				if !validTime(entry["time"]) || !hasNumbers(entry, "precipIntensity") ||
-					!optionalNumbers(entry, "precipIntensityError") {
-					return errors.New("invalid minute")
-				}
-			case "hourly":
-				if !validHour(entry, previousHour) {
-					return errors.New("invalid hour")
-				}
-				previousHour = entry
-			case "daily":
-				if !validDay(entry) {
-					return errors.New("invalid day")
-				}
-			}
+	}
+	hours := parseHours(hourly)
+	if len(hours) != len(hourly) {
+		return nil, errors.New("invalid hour")
+	}
+	for _, row := range days {
+		entry, _ := row.(map[string]any)
+		if !validDay(entry) {
+			return nil, errors.New("invalid day")
 		}
 	}
 	if forecast["alerts"] != nil {
 		alerts, ok := forecast["alerts"].([]any)
 		if !ok {
-			return errors.New("invalid alerts")
+			return nil, errors.New("invalid alerts")
 		}
 		for _, item := range alerts {
 			alert, _ := item.(map[string]any)
 			if !validAlert(alert) {
-				return errors.New("invalid alert")
+				return nil, errors.New("invalid alert")
 			}
 		}
 	}
-	return nil
+	return &forecastData{fields: forecast, location: location, hours: hours}, nil
+}
+
+func forecastRows(value any) []any {
+	block, _ := value.(map[string]any)
+	if !hasText(block["summary"]) {
+		return nil
+	}
+	rows, _ := block["data"].([]any)
+	return rows
 }
 
 func validAlert(alert map[string]any) bool {
@@ -128,13 +134,23 @@ func validMeasurements(entry map[string]any) bool {
 		"dewPoint", "pressure", "uvIndex", "visibility", "precipProbability")
 }
 
-// HourLabels keys each row by timestamp, including the historical hours.
-func validHour(hour, previous map[string]any) bool {
-	if !validTime(hour["time"]) || (previous != nil && hour["time"].(float64) <= previous["time"].(float64)) {
-		return false
+// HourLabels keys rows by timestamp. Keep increasing, valid hours so
+// history can recover partial data while the forecast requires every row.
+func parseHours(rows []any) []forecastHour {
+	hours := make([]forecastHour, 0, len(rows))
+	for _, row := range rows {
+		hour, _ := row.(map[string]any)
+		if !validTime(hour["time"]) || !hasNumbers(hour, "temperature", "precipIntensity", "cloudCover") ||
+			!hasText(hour["precipType"]) || !validMeasurements(hour) {
+			continue
+		}
+		timestamp := int64(hour["time"].(float64))
+		if len(hours) > 0 && timestamp <= hours[len(hours)-1].timestamp {
+			continue
+		}
+		hours = append(hours, forecastHour{timestamp: timestamp, fields: hour})
 	}
-	return hasNumbers(hour, "temperature", "precipIntensity", "cloudCover") &&
-		hasText(hour["precipType"]) && validMeasurements(hour)
+	return hours
 }
 
 func validDay(day map[string]any) bool {

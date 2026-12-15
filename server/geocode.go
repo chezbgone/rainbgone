@@ -85,15 +85,7 @@ type GeocodeResult struct {
 
 var errLocationNotFound = errors.New("location not found")
 
-// NominatimSearchResult represents a result from Nominatim search endpoint
-type NominatimSearchResult struct {
-	Lat         string `json:"lat"`
-	Lon         string `json:"lon"`
-	DisplayName string `json:"display_name"`
-}
-
-// NominatimReverseResult represents a result from Nominatim reverse endpoint
-type NominatimReverseResult struct {
+type nominatimResult struct {
 	Lat         string `json:"lat"`
 	Lon         string `json:"lon"`
 	DisplayName string `json:"display_name"`
@@ -142,7 +134,7 @@ func geocode(ctx context.Context, address string) (*GeocodeResult, error) {
 }
 
 func parseGeocode(body []byte) (*GeocodeResult, error) {
-	var nominatimResults []NominatimSearchResult
+	var nominatimResults []nominatimResult
 	err := json.Unmarshal(body, &nominatimResults)
 	if err != nil {
 		return nil, fmt.Errorf("error parsing geocoding response: %w", err)
@@ -155,7 +147,10 @@ func parseGeocode(body []byte) (*GeocodeResult, error) {
 		return nil, errLocationNotFound
 	}
 
-	nomResult := nominatimResults[0]
+	return nominatimResults[0].geocodeResult()
+}
+
+func (nomResult nominatimResult) geocodeResult() (*GeocodeResult, error) {
 	lat, lng, err := parseCoordinates(nomResult.Lat, nomResult.Lon)
 	if err != nil {
 		return nil, err
@@ -179,30 +174,13 @@ func reverseGeocode(ctx context.Context, lat, lng float64) (*GeocodeResult, erro
 }
 
 func parseReverseGeocode(body []byte) (*GeocodeResult, error) {
-	var nomResult NominatimReverseResult
+	var nomResult nominatimResult
 	err := json.Unmarshal(body, &nomResult)
 	if err != nil {
 		return nil, fmt.Errorf("error parsing reverse geocoding response: %w", err)
 	}
 
-	latParsed, err := strconv.ParseFloat(nomResult.Lat, 64)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing lat: %w", err)
-	}
-	lngParsed, err := strconv.ParseFloat(nomResult.Lon, 64)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing lon: %w", err)
-	}
-
-	return &GeocodeResult{
-		FormattedAddress: nomResult.DisplayName,
-		Geometry: Geometry{
-			Location: Location{
-				Lat: latParsed,
-				Lng: lngParsed,
-			},
-		},
-	}, nil
+	return nomResult.geocodeResult()
 }
 
 func GeocodeHandler(w http.ResponseWriter, r *http.Request) {

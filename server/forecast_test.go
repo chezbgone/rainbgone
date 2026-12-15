@@ -46,7 +46,7 @@ func setupForecastTest(t *testing.T, providers forecastProviders) func() *httpte
 	oldConfig, oldForecastClient := appConfig, forecastHTTPClient
 	oldForecastCache, oldTimeMachineCache := forecastCache, timeMachineCache
 	appConfig = config{pirateWeatherKey: "dummy-test-key"}
-	forecastCache = newProviderCache(forecastCacheTTL, weatherTimeout, forecastBytes)
+	forecastCache = newProviderCache(forecastCacheTTL, weatherTimeout, parseForecast)
 	timeMachineCache = newProviderCache(forecastCacheTTL, weatherTimeout, historicalHours)
 	forecastHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Host {
@@ -131,6 +131,7 @@ func TestForecastRetriesAfterInvalidProviderResponse(t *testing.T) {
 	}
 	const firstHour = `{"time":1794351600,"temperature":50,"precipIntensity":0.1,"precipType":"rain","cloudCover":1}`
 	for _, change := range []struct{ name, from, to string }{
+		{"wrong key case", `"cloudCover"`, `"CloudCover"`},
 		{"invalid timezone", "America/Los_Angeles", "Local"},
 		{"system timezone", "America/Los_Angeles", "right/UTC"},
 		{"posix timezone", "America/Los_Angeles", "posix/Etc/UTC"},
@@ -381,6 +382,71 @@ func TestForecastUsesContiguousHistory(t *testing.T) {
 			}
 			if result.Hours[tc.wantHours-1].Temperature != 50 {
 				t.Fatal("history replaced current forecast")
+			}
+		})
+	}
+}
+
+func TestForecastResponsesKeepProviderFieldsAndIsolateAdditions(t *testing.T) {
+	body := strings.Replace(testForecast, `"timezone":`, `"flags":{"source":"test"},"timezone":`, 1)
+	body = strings.Replace(body, `"cloudCover":1`, `"cloudCover":1,"extra":true`, 1)
+	forecast, err := parseForecast([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := historicalHours([]byte(strings.Replace(body, "1794351600", "1794348000", -1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := forecast.response("first", history)
+	second := forecast.response("second", nil)
+	if first["formatted_address"] != "first" || second["formatted_address"] != "second" ||
+		forecast.fields["formatted_address"] != nil || forecast.fields["hourlyFromMidnight"] != nil {
+		t.Fatal("response additions leaked between callers")
+	}
+	for i, response := range []map[string]any{first, second} {
+		data, err := json.Marshal(response)
+		if err != nil {
+			t.Fatal(err)
+		}
+		type row struct{ Extra bool }
+		var result struct {
+			Flags              struct{ Source string }
+			Hourly             struct{ Data []row }
+			HourlyFromMidnight []row
+		}
+		if err := json.Unmarshal(data, &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Flags.Source != "test" || len(result.Hourly.Data) != 1 || !result.Hourly.Data[0].Extra ||
+			len(result.HourlyFromMidnight) != 2-i {
+			t.Fatalf("unexpected response %s", data)
+		}
+		for _, hour := range result.HourlyFromMidnight {
+			if !hour.Extra {
+				t.Fatal("lost extra hourly field")
+			}
+		}
+	}
+}
+
+func TestInvalidReverseCoordinatesFallBackAndRetry(t *testing.T) {
+	for _, coords := range []string{`"lat":"NaN","lon":"0"`, `"lat":"0","lon":"Inf"`, `"lat":"91","lon":"0"`, `"lat":"0","lon":"-181"`} {
+		t.Run(coords, func(t *testing.T) {
+			calls := 0
+			request := setupForecastTest(t, forecastProviders{reverseGeocode: func() (*http.Response, error) {
+				calls++
+				if calls == 1 {
+					return testResponse(200, `{`+coords+`,"display_name":"Invalid"}`), nil
+				}
+				return testResponse(200, testLocation), nil
+			}})
+			for _, want := range []string{"47.000000, -122.000000", "Test location"} {
+				w := request()
+				var result GeocodeResult
+				if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.FormattedAddress != want {
+					t.Fatalf("wanted %q, got %s", want, w.Body)
+				}
 			}
 		})
 	}
