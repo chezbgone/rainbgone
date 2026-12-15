@@ -7,8 +7,8 @@ Vitest runs TypeScript tests in Node; component tests opt into jsdom with a file
 environment comment and use Svelte Testing Library. Tests use fixtures and mocked
 network calls, so no backend, API keys, or live providers are required.
 
-Run `npm run check` and `npm run build` for type checking and production validation.
-CI runs all three commands on pushes and pull requests.
+On pushes and pull requests, CI runs `npm run lint` (Prettier), `npm test`,
+`npm run check` (Svelte and TypeScript), and `npm run build` (production build).
 
 Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
 

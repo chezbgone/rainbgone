@@ -150,7 +150,7 @@ Caches default to a 256-entry limit. The temperature sample cache allows up to 2
 
 Run `go test -race ./...` and `go vet ./...` from the repository root. Backend tests replace provider HTTP transports with controlled responses and dummy configuration; they never need `.env` or live API access. `.github/workflows/test.yml` runs these checks on pushes and pull requests.
 
-From `frontend/`, run `npm test` (or `npm run test:watch`). Vitest defaults to Node. Svelte component tests use jsdom and Svelte Testing Library. The map provider tests use jsdom for XML parsing and call the loaders directly. Raster lifecycle tests exercise the layer operations without mounting the toolbar. Network calls are mocked. CI also runs `npm run check` and `npm run build`.
+From `frontend/`, run `npm test` (or `npm run test:watch`). Vitest defaults to Node. Svelte component tests use jsdom and Svelte Testing Library. The map provider tests use jsdom for XML parsing and call the loaders directly. Raster lifecycle tests exercise the layer operations without mounting the toolbar. Network calls are mocked. CI also runs `npm run lint` (Prettier), `npm run check`, and `npm run build`.
 
 Weather provider URLs contain an API key. Network failures are converted to safe errors before they can reach logs, and forecast failures return generic public errors.
 
@@ -184,18 +184,14 @@ http://localhost:8080/forecast?lat=47.6062&lng=-122.3321
 
 ## Docker
 
-Development compose file:
+Run `./docker-dev.sh` from the repository root to start both services with `compose.dev.yaml`.
 
-- `compose.dev.yaml`
-- Backend exposes `8080`.
-- Backend runs `go run .` (targeting the Dockerfile's `builder` stage) against the repo
-  bind-mounted at `/src`, recompiling from current source on every container start —
-  parallel to the frontend's `npm ci` on start (below). Without this, backend source
-  changes are silently ignored until an explicit `--build`.
-- Frontend exposes Vite on `5173`.
-- Frontend proxy target points at `http://backend:8080`.
-- Frontend container runs `npm ci` before `vite dev` on every start, since its
-  `frontend-node-modules` named volume only gets seeded from the image on first creation.
+- The backend image provides the Go toolchain and downloaded modules. On each
+  start, `go run .` compiles the source mounted at `/src` and starts the backend
+  on port `8080`. Restart the backend to pick up Go source changes.
+- The frontend runs `npm ci` on each start to keep the `frontend-node-modules`
+  volume in sync with the lockfile. Vite serves the app on port `5173` and the
+  SvelteKit proxy forwards API requests to `http://backend:8080`.
 
 The personal deployment at `rainbgone.chezbg.one` is configured in the
 [chezbg-one deployment repo](https://github.com/chezbgone/chezbg-one). It builds
@@ -226,4 +222,4 @@ When changing config:
 
 1. Update `server/config.go` or frontend env usage.
 2. Update Docker compose environment where needed.
-3. Update `CLAUDE.md` and this document.
+3. Update `AGENTS.md` and this document.
