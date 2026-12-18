@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+	<clipPath id="cut">
+		<path d="M0 0H64V-1.66L0 62.34Z M0 73.66L64 9.66V64H0Z" />
+	</clipPath>
+	<path fill="#1685ef" clip-path="url(#cut)" d="M30 3Q32 0 34 3C42 15 56 29 56 39A24 24 0 0 1 8 39C8 29 22 15 30 3Z" />
+</svg>
